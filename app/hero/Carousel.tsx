@@ -31,12 +31,12 @@ function hasWebGL() {
 
 function SceneControls({
   activeIndex,
-  onSelect,
+  onAgentSelect,
   paused,
   setPaused,
 }: {
   activeIndex: number;
-  onSelect?: (role: string) => void;
+  onAgentSelect?: (role: string) => void;
   paused: boolean;
   setPaused: (v: boolean) => void;
 }) {
@@ -74,7 +74,7 @@ function SceneControls({
           key={role}
           role={role}
           position={POSITIONS[i]}
-          onSelect={onSelect}
+          onSelect={onAgentSelect}
           isActive={activeIndex === i}
         />
       ))}
@@ -105,8 +105,8 @@ function SceneControls({
 }
 
 export function Carousel({
-  onSelect,
-}: { onSelect?: (role: string) => void } = {}) {
+  onAgentSelect,
+}: { onAgentSelect?: (role: string) => void } = {}) {
   const [webgl, setWebgl] = useState<boolean | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(
@@ -135,10 +135,10 @@ export function Carousel({
         setActiveIndex((i) => (i - 1 + AGENT_ROLES.length) % AGENT_ROLES.length);
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        onSelect?.(AGENT_ROLES[activeIndex]);
+        onAgentSelect?.(AGENT_ROLES[activeIndex]);
       }
     },
-    [activeIndex, onSelect]
+    [activeIndex, onAgentSelect]
   );
 
   useEffect(() => {
@@ -162,7 +162,7 @@ export function Carousel({
         >
           <SceneControls
             activeIndex={activeIndex}
-            onSelect={onSelect}
+            onAgentSelect={onAgentSelect}
             paused={paused}
             setPaused={setPaused}
           />
@@ -172,7 +172,7 @@ export function Carousel({
         {AGENT_ROLES.map((role) => (
           <Button
             key={role}
-            onClick={() => onSelect?.(role)}
+            onClick={() => onAgentSelect?.(role)}
             variant={activeIndex === AGENT_ROLES.indexOf(role) ? 'default' : 'outline'}
             aria-pressed={activeIndex === AGENT_ROLES.indexOf(role)}
           >

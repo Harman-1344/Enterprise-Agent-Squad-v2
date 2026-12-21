@@ -21,3 +21,11 @@ test('carousel Researcher accessible button is present and clickable', async ({
     page.getByRole('heading', { name: 'Market intelligence from your agent squad' })
   ).toBeVisible();
 });
+
+test('clicking Researcher pre-fills the form competitors field', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Researcher' }).click();
+  await expect(
+    page.locator('input[placeholder="e.g. NVIDIA, AMD, Intel"]')
+  ).toHaveValue('Researcher');
+});

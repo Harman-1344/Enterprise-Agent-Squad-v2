@@ -1,11 +1,23 @@
 'use client';
 
+import { useState } from 'react';
 import { Nav } from './Nav';
 import { Carousel } from './Carousel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 
-export function Hero() {
+export interface HeroProps {
+  onAgentSelect?: (role: string) => void;
+}
+
+export function Hero({ onAgentSelect }: HeroProps) {
+  const [selectedRole, setSelectedRole] = useState<string | null>(null);
+
+  const handleAgentSelect = (role: string) => {
+    setSelectedRole(role);
+    onAgentSelect?.(role);
+  };
+
   return (
     <section className="relative w-full h-screen overflow-hidden bg-[#080A19]">
       <Nav />
@@ -59,7 +71,7 @@ export function Hero() {
 
         {/* 3D agent carousel below the copy row */}
         <div className="w-full bg-[#080A19]/80 backdrop-blur-sm border-t border-white/5">
-          <Carousel />
+          <Carousel onAgentSelect={handleAgentSelect} />
         </div>
       </div>
     </section>

@@ -8,9 +8,9 @@ test('Carousel renders three agent buttons', () => {
   expect(screen.getByRole('button', { name: 'Reviewer' })).toBeInTheDocument();
 });
 
-test('Carousel button click calls onSelect with the agent role', () => {
-  const onSelect = vi.fn();
-  render(<Carousel onSelect={onSelect} />);
+test('Carousel button click calls onAgentSelect with the agent role', () => {
+  const onAgentSelect = vi.fn();
+  render(<Carousel onAgentSelect={onAgentSelect} />);
   fireEvent.click(screen.getByRole('button', { name: 'Researcher' }));
-  expect(onSelect).toHaveBeenCalledWith('Researcher');
+  expect(onAgentSelect).toHaveBeenCalledWith('Researcher');
 });
