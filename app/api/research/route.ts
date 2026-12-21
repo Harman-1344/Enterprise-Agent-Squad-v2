@@ -3,6 +3,7 @@ import { search } from '@/lib/search';
 import { complete } from '@/lib/model';
 import { registerEvidence, EvidenceItem } from '@/lib/citations';
 import { allow } from '@/lib/quota';
+import { deepResearch } from '@/lib/deep';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,7 +31,14 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   if (mode === 'deep') {
-    return NextResponse.json({ error: 'Deep research is not yet implemented' }, { status: 501 });
+    const result = await deepResearch({
+      competitors,
+      market,
+      geography: body.geography,
+      timeframe: body.timeframe,
+      mode: 'deep',
+    });
+    return NextResponse.json(result);
   }
 
   // Live research requires quota allowance; the public sample bypasses it.

@@ -34,12 +34,30 @@ test('/api/research quick returns evidence with valid citation IDs', async () =>
   expect(body.stages).toContain('complete');
 });
 
-test('/api/research deep returns 501 until implemented', async () => {
+test('/api/research deep returns a completed report via deepResearch', async () => {
+  const { search } = await import('@/lib/search');
+  (search as any).mockResolvedValue([
+    {
+      title: 'NVIDIA share',
+      url: 'https://example.com/nvidia',
+      snippet: 'NVIDIA leads GPU market.',
+    },
+  ]);
+  const { complete } = await import('@/lib/model');
+  (complete as any).mockResolvedValue('Deep synthesis.');
+
   const request = new Request('http://localhost/api/research', {
     method: 'POST',
-    body: JSON.stringify({ competitors: ['NVIDIA'], market: 'GPU market', mode: 'deep' }),
+    body: JSON.stringify({
+      competitors: ['NVIDIA'],
+      market: 'GPU market',
+      mode: 'deep',
+    }),
   });
 
   const res = await POST(request);
-  expect(res.status).toBe(501);
+  const body = await res.json();
+  expect(res.status).toBe(200);
+  expect(body.stages).toContain('complete');
+  expect(body.complete).toBe(true);
 });
