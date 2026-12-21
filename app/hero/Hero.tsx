@@ -1,6 +1,7 @@
 'use client';
 
 import { Nav } from './Nav';
+import { Carousel } from './Carousel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 
@@ -54,6 +55,11 @@ export function Hero() {
               </CardContent>
             </Card>
           </div>
+        </div>
+
+        {/* 3D agent carousel below the copy row */}
+        <div className="w-full bg-[#080A19]/80 backdrop-blur-sm border-t border-white/5">
+          <Carousel />
         </div>
       </div>
     </section>
