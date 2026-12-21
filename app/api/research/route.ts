@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { search } from '@/lib/search';
 import { complete } from '@/lib/model';
 import { registerEvidence, EvidenceItem } from '@/lib/citations';
+import { allow } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,6 +12,7 @@ interface ResearchRequest {
   geography?: string;
   timeframe?: string;
   mode: 'quick' | 'deep';
+  sample?: boolean;
 }
 
 export async function POST(req: Request): Promise<Response> {
@@ -29,6 +31,17 @@ export async function POST(req: Request): Promise<Response> {
 
   if (mode === 'deep') {
     return NextResponse.json({ error: 'Deep research is not yet implemented' }, { status: 501 });
+  }
+
+  // Live research requires quota allowance; the public sample bypasses it.
+  if (!body.sample) {
+    const quota = await allow(undefined, 1);
+    if (!quota.allowed) {
+      return NextResponse.json(
+        { error: quota.reason ?? 'quota unavailable', stages: [], evidence: [], complete: false },
+        { status: 403 },
+      );
+    }
   }
 
   const stages: string[] = [];
