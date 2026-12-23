@@ -169,7 +169,7 @@ export default function Page() {
 
             {evidence.length > 0 && (
               <div
-                id="evidence"
+                id="collected-evidence"
                 className="mt-6 rounded-[16px] border border-[#5eff88]/18 bg-[#0b191b]/80 p-5 sm:p-7"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
