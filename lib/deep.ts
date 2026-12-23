@@ -1,6 +1,6 @@
 import { search } from './search';
 import { complete } from './model';
-import { registerEvidence, matchCitation, EvidenceItem } from './citations';
+import { registerEvidence, type CiteRegistry, type EvidenceItem } from './citations';
 import { ResearchInputs } from '../app/workspace/ResearchForm';
 
 export interface DeepResearchResult {
@@ -15,6 +15,7 @@ const LANES = ['market', 'pricing', 'positioning'] as const;
 
 export async function deepResearch(
   inputs: ResearchInputs,
+  cite?: CiteRegistry,
 ): Promise<DeepResearchResult> {
   const stages: string[] = [];
   const emit = (stage: string) => stages.push(stage);
@@ -31,10 +32,12 @@ export async function deepResearch(
 
   const evidence: EvidenceItem[] = [];
   for (const result of laneResults) evidence.push(...result);
-  registerEvidence(evidence);
+  const citeRegistry = cite ?? registerEvidence(evidence);
 
   emit('synthesizing');
 
+  // The model runs after evidence is gathered; the recommendation cites only
+  // registered sources. Complete is true only when evidence was returned.
   const raw = await complete(
     `Synthesize a competitive recommendation for ${inputs.competitors.join(
       ', ',
@@ -43,7 +46,7 @@ export async function deepResearch(
 
   // Claim review: drop any citation to a source that was never registered
   // (an unsupported claim), and record it as an uncertainty.
-  const recommendation = stripUnsupportedCitations(raw, uncertainties);
+  const recommendation = stripUnsupportedCitations(raw, citeRegistry, uncertainties);
 
   emit('complete');
 
@@ -75,10 +78,11 @@ async function researchLane(
 
 function stripUnsupportedCitations(
   text: string,
+  cite: CiteRegistry,
   uncertainties: string[],
 ): string {
   return text.replace(/cite-\w+/g, (m) => {
-    if (matchCitation(m)) {
+    if (cite.matchCitation(m)) {
       return m;
     }
     uncertainties.push(`unsupported citation: ${m}`);

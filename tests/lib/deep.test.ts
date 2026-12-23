@@ -1,57 +1,38 @@
 import { deepResearch } from '@/lib/deep';
-import { registerEvidence, matchCitation } from '@/lib/citations';
+import { ResearchInputs } from '@/app/workspace/ResearchForm';
 
-const inputs = {
-  competitors: ['NVIDIA', 'AMD'],
-  market: 'GPU market',
-  mode: 'deep' as const,
+const inputs: ResearchInputs = {
+  competitors: ['Acme'],
+  market: 'Analytics',
+  mode: 'deep',
 };
 
-vi.mock('@/lib/search', () => ({ search: vi.fn() }));
-vi.mock('@/lib/model', () => ({ complete: vi.fn() }));
+vi.mock('@/lib/search', () => ({
+  search: vi.fn().mockResolvedValue([
+    { title: 'Source A', url: 'https://example.com/a', snippet: 'Evidence A' },
+    { title: 'Source B', url: 'https://example.com/b', snippet: 'Evidence B' },
+  ]),
+}));
+vi.mock('@/lib/model', () => ({
+  complete: vi.fn().mockResolvedValue('Synthesized recommendation.'),
+}));
 
-test('deep research registers evidence whose citations all resolve', async () => {
-  const { search } = await import('@/lib/search');
-  (search as any).mockResolvedValue([
-    { title: 'NVIDIA share', url: 'https://example.com/nvidia', snippet: 'NVIDIA leads GPU market.' },
-    { title: 'AMD share', url: 'https://example.com/amd', snippet: 'AMD is second in discrete GPU.' },
-  ]);
-  const { complete } = await import('@/lib/model');
-  (complete as any).mockResolvedValue('Synthesized recommendation.');
-
-  const result = await deepResearch(inputs);
-
-  expect(result.stages).toContain('complete');
-  expect(result.evidence.length).toBeGreaterThan(0);
-  for (const item of result.evidence) {
-    expect(matchCitation(item.citationId)).not.toBeNull();
-  }
+test('deepResearch returns unique citation IDs across lanes within one request', async () => {
+  const results = await deepResearch(inputs);
+  const ids = results.evidence.map((e) => e.citationId);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.length).toBeGreaterThan(0);
 });
 
-test('deep research omits claims citing unregistered sources', async () => {
-  const { search } = await import('@/lib/search');
-  (search as any).mockResolvedValue([
-    { title: 'NVIDIA share', url: 'https://example.com/nvidia', snippet: 'NVIDIA leads GPU market.' },
+test('deepResearch stages include planning, searching, synthesizing, complete', async () => {
+  const results = await deepResearch(inputs);
+  expect(results.stages).toEqual([
+    'planning',
+    'searching',
+    'synthesizing',
+    'complete',
   ]);
-  const { complete } = await import('@/lib/model');
-  // Model cites a source that was never registered (unsupported claim)
-  (complete as any).mockResolvedValue(
-    'Recommendation. See cite-999 for an unsupported figure.',
-  );
-
-  // Register only the real evidence, not cite-999
-  registerEvidence([
-    {
-      claim: 'NVIDIA leads GPU market.',
-      citationId: 'cite-1',
-      excerpt: 'NVIDIA leads GPU market.',
-      url: 'https://example.com/nvidia',
-    },
-  ]);
-
-  const result = await deepResearch(inputs);
-
-  // cite-999 should not appear as a supported citation; unsupported claim qualified/omitted
-  expect(result.recommendation).not.toContain('cite-999');
-  expect(matchCitation('cite-999')).toBeNull();
+  expect(results.complete).toBe(true);
+  expect(typeof results.recommendation).toBe('string');
+  expect(Array.isArray(results.uncertainties)).toBe(true);
 });

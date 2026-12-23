@@ -14,3 +14,8 @@ __pycache__/
 
 # Local Reports
 market_report.md
+.vercel
+.env*
+
+# TypeScript
+*.tsbuildinfo

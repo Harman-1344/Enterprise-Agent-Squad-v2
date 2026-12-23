@@ -1,124 +1,259 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ResearchInputs } from './ResearchForm';
-
-export interface EvidenceItem {
-  claim: string;
-  citationId: string;
-  excerpt: string;
-  url: string;
-}
+import type { ResearchInputs } from './ResearchForm';
+import type { EvidenceItem } from '@/lib/evidence';
 
 interface ResearchRunnerProps {
   inputs: ResearchInputs | null;
+  sample?: boolean;
   onCancel?: () => void;
   onEvidence?: (evidence: EvidenceItem[]) => void;
+  onRunningChange?: (running: boolean) => void;
 }
 
-type Stage = 'idle' | 'searching' | 'synthesizing' | 'complete' | 'error';
+type Report = { recommendation: string; uncertainties: string[]; sample?: boolean };
+type Stage = 'idle' | 'requesting' | 'complete' | 'error';
 
-const STUB_EVIDENCE: EvidenceItem[] = [
-  {
-    claim: 'NVIDIA leads the data-center GPU market with ~80% share.',
-    citationId: 'cite-1',
-    excerpt:
-      'NVIDIA holds approximately 80% of the data-center GPU market, driven by AI training workloads.',
-    url: 'https://example.com/nvidia-market-share',
-  },
-  {
-    claim: 'AMD is the second-largest discrete GPU vendor.',
-    citationId: 'cite-2',
-    excerpt: "AMD's Radeon Instinct and MI300 series target AI and HPC workloads.",
-    url: 'https://example.com/amd-gpu',
-  },
-];
+const STAGE_COPY: Record<Stage, string> = {
+  idle: 'ready',
+  requesting: 'researching',
+  complete: 'report ready',
+  error: 'interrupted',
+};
 
-export function ResearchRunner({ inputs, onCancel, onEvidence }: ResearchRunnerProps) {
+export function ResearchRunner({
+  inputs,
+  sample = false,
+  onCancel,
+  onEvidence,
+  onRunningChange,
+}: ResearchRunnerProps) {
   const [stage, setStage] = useState<Stage>('idle');
-  const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const cancel = () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setStage('idle');
-    setEvidence([]);
-    setError(null);
-    onCancel?.();
-  };
+  const [report, setReport] = useState<Report | null>(null);
+  const [error, setError] = useState('');
+  const controllerRef = useRef<AbortController | null>(null);
+  const evidenceCallback = useRef(onEvidence);
+  evidenceCallback.current = onEvidence;
+  const runningCallback = useRef(onRunningChange);
+  runningCallback.current = onRunningChange;
 
   useEffect(() => {
+    setReport(null);
+    setError('');
+    evidenceCallback.current?.([]);
     if (!inputs) {
       setStage('idle');
-      setEvidence([]);
-      setError(null);
+      runningCallback.current?.(false);
       return;
     }
-    let cancelled = false;
-    setStage('searching');
-    setEvidence([]);
-    setError(null);
 
-    timerRef.current = setTimeout(() => {
-      if (cancelled) return;
-      setStage('synthesizing');
-      timerRef.current = setTimeout(() => {
-        if (cancelled) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setStage('requesting');
+    runningCallback.current?.(true);
+
+    const nativeDeadline =
+      typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function';
+    const signal = nativeDeadline
+      ? AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)])
+      : controller.signal;
+    const timer = nativeDeadline
+      ? undefined
+      : setTimeout(
+          () => controller.abort(new DOMException('Timed out', 'TimeoutError')),
+          60_000
+        );
+
+    void (async () => {
+      try {
+        const response = await fetch('/api/research', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...inputs, sample }),
+          signal,
+        });
+        const body = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          throw new Error(
+            typeof body.error === 'string' ? body.error : 'Research request failed.'
+          );
+        }
+        if (
+          body.complete !== true ||
+          typeof body.recommendation !== 'string' ||
+          !Array.isArray(body.evidence) ||
+          !Array.isArray(body.uncertainties) ||
+          !body.uncertainties.every((item: unknown) => typeof item === 'string')
+        ) {
+          throw new Error('Research did not return a complete report.');
+        }
+        setReport({
+          recommendation: body.recommendation,
+          uncertainties: body.uncertainties,
+          sample: body.sample === true,
+        });
+        evidenceCallback.current?.(body.evidence);
         setStage('complete');
-        setEvidence(STUB_EVIDENCE);
-        onEvidence?.(STUB_EVIDENCE);
-      }, 40);
-    }, 40);
+      } catch (err) {
+        if (controller.signal.aborted && controller.signal.reason?.name !== 'TimeoutError') {
+          return;
+        }
+        setError(
+          signal.reason?.name === 'TimeoutError'
+            ? 'Research timed out. Please try again.'
+            : err instanceof Error
+              ? err.message
+              : 'Research request failed.'
+        );
+        setStage('error');
+      } finally {
+        clearTimeout(timer);
+        runningCallback.current?.(false);
+      }
+    })();
 
     return () => {
-      cancelled = true;
-      if (timerRef.current) clearTimeout(timerRef.current);
+      controller.abort();
+      clearTimeout(timer);
+      runningCallback.current?.(false);
     };
-  }, [inputs]);
+  }, [inputs, sample]);
 
-  const renderStage = () => {
-    switch (stage) {
-      case 'idle':
-        return <div className="text-muted-foreground">Idle — enter competitors and market to start.</div>;
-      case 'searching':
-        return <div className="flex items-center gap-2"><span className="animate-pulse">●</span> Searching for evidence…</div>;
-      case 'synthesizing':
-        return <div className="flex items-center gap-2"><span className="animate-pulse">●</span> Synthesizing report…</div>;
-      case 'complete':
-        return (
-          <div className="space-y-2">
-            <div className="text-sm font-medium text-foreground">Evidence</div>
-            {evidence.map((item) => (
-              <div key={item.citationId} className="border border-border p-3 rounded-lg bg-background/50">
-                <p className="text-sm text-foreground">{item.claim}</p>
-                <p className="text-xs text-muted-foreground truncate">{item.url}</p>
-                <span className="text-xs px-2 py-1 border border-border rounded text-primary">{item.citationId}</span>
-              </div>
-            ))}
-          </div>
-        );
-      case 'error':
-        return <div className="text-destructive text-sm">{error}</div>;
-    }
-  };
+  function cancel() {
+    controllerRef.current?.abort();
+    setStage('idle');
+    setReport(null);
+    setError('');
+    evidenceCallback.current?.([]);
+    runningCallback.current?.(false);
+    onCancel?.();
+  }
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-foreground">Research status</h2>
-        <span data-testid="research-stage" className="text-xs px-2 py-1 rounded border text-muted-foreground">{stage}</span>
+    <section aria-label="Research status" aria-busy={stage === 'requesting'} className="space-y-5">
+      <div className="flex items-center justify-between gap-3 border-b border-[#65f292]/15 pb-3">
+        <h2 className="font-mono-ui text-[11px] uppercase tracking-[0.12em] text-[#98feb8]/70">
+          Research status
+        </h2>
+        <span
+          role="status"
+          data-testid="research-stage"
+          data-stage={stage}
+          className={`inline-flex items-center gap-2 rounded-[4px] border px-2.5 py-1 font-mono-ui text-[10.5px] uppercase tracking-[0.1em] ${
+            stage === 'complete'
+              ? 'border-[#65f292]/50 bg-[#65f292]/10 text-[#98feb8]'
+              : stage === 'error'
+                ? 'border-[#ff9b94]/50 bg-[#ff9b94]/10 text-[#ffb0aa]'
+                : stage === 'requesting'
+                  ? 'border-[#ffdea6]/50 bg-[#ffdea6]/10 text-[#ffdea6]'
+                  : 'border-[#65f292]/20 bg-[#050c0d] text-[#6b8176]'
+          }`}
+        >
+          {stage === 'requesting' && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+          {STAGE_COPY[stage]}
+        </span>
       </div>
-      {renderStage()}
-      {stage !== 'idle' ? (
-        <Button onClick={cancel} variant="destructive" size="sm">
-          Cancel
-        </Button>
-      ) : null}
+
+      {stage === 'idle' && (
+        <div className="rounded-[8px] border border-dashed border-[#65f292]/20 p-5">
+          <p className="font-mono-ui text-[11px] uppercase tracking-[0.12em] text-[#65f292]/70">
+            waiting for a brief
+          </p>
+          <p className="mt-2 max-w-[44ch] text-[13.5px] leading-relaxed text-[#82988b]">
+            Fill in the brief on the left. The squad&apos;s output appears here with its
+            uncertainties attached.
+          </p>
+        </div>
+      )}
+
+      {stage === 'requesting' && (
+        <div className="space-y-4">
+          <div className="space-y-2 font-mono-ui text-[11px] uppercase tracking-[0.1em] text-[#98feb8]/80">
+            <p>$ searching sources…</p>
+            <p className="text-[#547165]">$ sorting claims by competitor…</p>
+            <p className="text-[#547165]">$ checking citations…</p>
+          </div>
+          <div className="h-[2px] w-full overflow-hidden bg-[#65f292]/10">
+            <div className="h-full w-1/2 animate-pulse bg-[#65f292]" />
+          </div>
+          <Button
+            type="button"
+            onClick={cancel}
+            variant="ghost"
+            size="sm"
+            className="rounded-[6px] border border-[#65f292]/25 font-mono-ui text-[11px] text-[#c8ffd9] hover:bg-[#65f292]/10"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            Cancel research
+          </Button>
+        </div>
+      )}
+
+      {stage === 'error' && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 border border-[#ff9b94]/30 bg-[#7c2329]/20 p-4"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff9b94]" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="font-mono-ui text-[11px] uppercase tracking-[0.1em] text-[#ff9b94]">
+              request interrupted
+            </p>
+            <p className="text-[13.5px] font-medium text-[#ffd0cc]">{error}</p>
+            <p className="text-[12px] text-[#b8a19e]">
+              No report was produced. Adjust the brief or try again.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {report && (
+        <article className="space-y-5">
+          {report.sample && (
+            <div className="border border-[#ffdea6]/30 bg-[#ffdea6]/[0.06] p-4">
+              <p className="font-mono-ui text-[10.5px] uppercase tracking-[0.12em] text-[#ffdea6]">
+                sample — not live research
+              </p>
+              <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#c9b58c]">
+                Illustrative response. No search provider was used and it contains no verified
+                claims about real companies.
+              </p>
+            </div>
+          )}
+          <div>
+            <h3 className="font-mono-ui text-[10.5px] uppercase tracking-[0.12em] text-[#65f292]">
+              Recommendation
+            </h3>
+            <p className="mt-2 font-display text-[1.35rem] leading-snug text-[#e7ffed]">
+              {report.recommendation}
+            </p>
+          </div>
+          {report.uncertainties.length > 0 && (
+            <div>
+              <h3 className="font-mono-ui text-[10.5px] uppercase tracking-[0.12em] text-[#ffdea6]">
+                Open questions
+              </h3>
+              <ul className="mt-2 space-y-2">
+                {report.uncertainties.map((item, index) => (
+                  <li
+                    key={index}
+                    className="flex gap-2.5 font-mono-ui text-[12px] leading-relaxed text-[#a7b7ad]"
+                  >
+                    <span className="text-[#ffdea6]" aria-hidden="true">
+                      ›
+                    </span>
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </article>
+      )}
     </section>
   );
 }

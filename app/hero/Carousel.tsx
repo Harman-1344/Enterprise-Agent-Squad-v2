@@ -1,194 +1,322 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
-import { Group } from 'three';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MutableRefObject,
+} from 'react';
+import { Canvas, useFrame } from '@react-three/fiber';
+import { MathUtils, type Group } from 'three';
+import { Pause, Play, RotateCcw } from 'lucide-react';
 import { AgentNode } from './AgentNode';
 import { Button } from '@/components/ui/button';
 
-const AGENT_ROLES = ['Researcher', 'Analyst', 'Reviewer'];
+export const AGENT_ROLES = ['Researcher', 'Analyst', 'Reviewer'];
 
 const POSITIONS: [number, number, number][] = [
-  [-3, 0, 0],
-  [0, 0, -4.5],
-  [3, 0, 0],
+  [-2.75, 0, 0],
+  [0, 0.1, -0.9],
+  [2.75, 0, 0],
 ];
 
+export function applyDragRotation(current: number, deltaX: number): number {
+  return current + deltaX * 0.008;
+}
+
 function hasWebGL() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return false;
-  }
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   try {
     const canvas = document.createElement('canvas');
-    return !!(
-      canvas.getContext('webgl') || canvas.getContext('experimental-webgl')
-    );
+    return !!(canvas.getContext('webgl') || canvas.getContext('experimental-webgl'));
   } catch {
     return false;
   }
 }
 
-function SceneControls({
-  activeIndex,
-  onAgentSelect,
-  paused,
-  setPaused,
-}: {
+export interface SceneControlsRef {
+  resetRotation: () => void;
+  getRotation: () => number;
+}
+
+interface SceneControlsProps {
   activeIndex: number;
   onAgentSelect?: (role: string) => void;
   paused: boolean;
-  setPaused: (v: boolean) => void;
-}) {
-  const { camera } = useThree();
-  const groupRef = useRef<Group>(null);
-
-  useFrame((state) => {
-    if (paused || !groupRef.current) return;
-    groupRef.current.rotation.y += 0.002;
-    // Slow float for each child
-    groupRef.current.children.forEach((child, i) => {
-      const mesh = child as unknown as { position: { y: number } };
-      mesh.position.y = Math.sin(state.clock.getElapsedTime() + i) * 0.1;
-    });
-  });
-
-  // Drag-to-rotate
-  const lastPos = useRef({ x: 0, y: 0 });
-  const onPointerDown = (e: PointerEvent) => {
-    lastPos.current = { x: e.clientX, y: e.clientY };
-  };
-  const onPointerMove = (e: PointerEvent) => {
-    if (e.buttons !== 1 || !groupRef.current) return;
-    const dx = e.clientX - lastPos.current.x;
-    groupRef.current.rotation.y += dx * 0.005;
-    lastPos.current = { x: e.clientX, y: e.clientY };
-  };
-
-  return (
-    <group ref={groupRef}>
-      <ambientLight intensity={0.5} />
-      <pointLight position={[10, 10, 10]} />
-      {AGENT_ROLES.map((role, i) => (
-        <AgentNode
-          key={role}
-          role={role}
-          position={POSITIONS[i]}
-          onSelect={onAgentSelect}
-          isActive={activeIndex === i}
-        />
-      ))}
-      <Html
-        style={{
-          position: 'fixed',
-          bottom: 24,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          display: 'flex',
-          gap: 8,
-          pointerEvents: 'none',
-        }}
-      >
-        {AGENT_ROLES.map((role, i) => (
-          <div
-            key={role}
-            className={`px-2 py-1 rounded text-[10px] uppercase tracking-wider opacity-50 ${
-              activeIndex === i ? 'opacity-100 font-bold' : ''
-            }`}
-          >
-            {role}
-          </div>
-        ))}
-      </Html>
-    </group>
-  );
+  draggingRef: MutableRefObject<boolean>;
+  targetRotationRef: MutableRefObject<number>;
 }
+
+const SceneControls = forwardRef<SceneControlsRef, SceneControlsProps>(
+  ({ activeIndex, onAgentSelect, paused, draggingRef, targetRotationRef }, ref) => {
+    const groupRef = useRef<Group | null>(null);
+    const currentRef = useRef(0);
+
+    useImperativeHandle(ref, () => ({
+      resetRotation: () => {
+        targetRotationRef.current = 0;
+        currentRef.current = 0;
+        groupRef.current?.rotation.set(0, 0, 0);
+      },
+      getRotation: () => currentRef.current,
+    }));
+
+    useFrame((state, delta) => {
+      const dt = Math.min(delta, 0.05);
+      // Idle motion sways within a small arc so the three agents never stack.
+      // Dragging takes over rotation directly; values are clamped to the same arc.
+      if (!paused && !draggingRef.current) {
+        const sway = Math.sin(state.clock.elapsedTime * 0.42) * 0.28;
+        targetRotationRef.current = MathUtils.damp(
+          targetRotationRef.current,
+          sway,
+          4,
+          dt
+        );
+      }
+      targetRotationRef.current = Math.max(-0.42, Math.min(0.42, targetRotationRef.current));
+      currentRef.current = MathUtils.damp(
+        currentRef.current,
+        targetRotationRef.current,
+        8,
+        dt
+      );
+      const group = groupRef.current;
+      if (!group) return;
+      group.rotation.y = currentRef.current;
+      group.rotation.x = paused ? 0 : Math.sin(state.clock.elapsedTime * 0.35) * 0.035;
+      group.rotation.z = paused ? 0 : Math.cos(state.clock.elapsedTime * 0.28) * 0.012;
+    });
+
+    return (
+      <group ref={groupRef}>
+        <ambientLight intensity={0.35} />
+        <directionalLight position={[4, 6, 8]} intensity={1.8} color="#d8ffe4" />
+        <pointLight position={[-6, -2, 4]} intensity={26} distance={20} decay={2} color="#65f292" />
+        <pointLight position={[6, 1, 3]} intensity={14} distance={16} decay={2} color="#98feb8" />
+        {AGENT_ROLES.map((role, index) => (
+          <AgentNode
+            key={role}
+            role={role}
+            position={POSITIONS[index]}
+            onSelect={onAgentSelect}
+            isActive={activeIndex === index}
+            paused={paused}
+            index={index}
+          />
+        ))}
+      </group>
+    );
+  }
+);
+SceneControls.displayName = 'SceneControls';
 
 export function Carousel({
   onAgentSelect,
 }: { onAgentSelect?: (role: string) => void } = {}) {
   const [webgl, setWebgl] = useState<boolean | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [paused, setPaused] = useState(
-    typeof matchMedia === 'function' &&
-    matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
+  const [reducedMotion, setReducedMotion] = useState(() => {
+    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const [paused, setPaused] = useState(reducedMotion);
+  const [userOverrode, setUserOverrode] = useState(false);
+  const sceneRef = useRef<SceneControlsRef>(null);
+  const targetRotationRef = useRef(0);
+  const draggingRef = useRef(false);
+  const lastXRef = useRef(0);
+  const pointerIdRef = useRef<number | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const isNarrow = viewportWidth > 0 && viewportWidth < 640;
 
   useEffect(() => {
     setWebgl(hasWebGL());
+    const update = () => setViewportWidth(window.innerWidth);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
   }, []);
 
   useEffect(() => {
     if (typeof matchMedia !== 'function') return;
     const mq = matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (e: MediaQueryListEvent) => setPaused(e.matches);
+    const onChange = (event: MediaQueryListEvent) => {
+      setReducedMotion(event.matches);
+      if (!userOverrode) setPaused(event.matches);
+    };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, []);
-
-  // Keyboard nav: arrows cycle, Enter/space selects
-  const onKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') {
-        setActiveIndex((i) => (i + 1) % AGENT_ROLES.length);
-      } else if (e.key === 'ArrowLeft') {
-        setActiveIndex((i) => (i - 1 + AGENT_ROLES.length) % AGENT_ROLES.length);
-      } else if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        onAgentSelect?.(AGENT_ROLES[activeIndex]);
-      }
-    },
-    [activeIndex, onAgentSelect]
-  );
+  }, [userOverrode]);
 
   useEffect(() => {
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onKeyDown]);
+    return () => {
+      document.body.style.cursor = '';
+    };
+  }, []);
 
-  if (webgl === null) {
-    return <div className="h-[400px] flex items-center justify-center text-muted-foreground">Loading 3D scene…</div>;
-  }
+  const handleSelect = useCallback(
+    (role: string) => {
+      const index = AGENT_ROLES.indexOf(role);
+      if (index >= 0) setActiveIndex(index);
+      onAgentSelect?.(role);
+    },
+    [onAgentSelect]
+  );
+
+  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    draggingRef.current = true;
+    pointerIdRef.current = event.pointerId;
+    lastXRef.current = event.clientX;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }, []);
+
+  const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current || event.pointerId !== pointerIdRef.current) return;
+    const deltaX = event.clientX - lastXRef.current;
+    lastXRef.current = event.clientX;
+    targetRotationRef.current = Math.max(
+      -0.42,
+      Math.min(0.42, applyDragRotation(targetRotationRef.current, deltaX))
+    );
+  }, []);
+
+  const endDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerId !== pointerIdRef.current) return;
+    draggingRef.current = false;
+    pointerIdRef.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  }, []);
+
+  const onKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) return;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        setActiveIndex((index) => (index + 1) % AGENT_ROLES.length);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setActiveIndex((index) => (index - 1 + AGENT_ROLES.length) % AGENT_ROLES.length);
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        handleSelect(AGENT_ROLES[activeIndex]);
+      }
+    },
+    [activeIndex, handleSelect]
+  );
+
+  const togglePause = () => {
+    setUserOverrode(true);
+    setPaused((value) => !value);
+  };
+
+  const handleReset = useCallback(() => {
+    sceneRef.current?.resetRotation();
+    targetRotationRef.current = 0;
+    setActiveIndex(0);
+  }, []);
 
   return (
-    <section className="relative w-full">
-      {webgl ? (
-        <Canvas
-          className="w-full h-[400px] shadow-2xl"
-          camera={{ position: [0, 0, 6], fov: 45 }}
-          onPointerDown={(e: any) => {
-            // drag handled inside SceneControls via canvas events
-          }}
+    <section
+      data-testid="carousel-root"
+      className="relative w-full overflow-hidden"
+      aria-label="Interactive agent carousel"
+    >
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-[#0b0d17] to-transparent" />
+
+      {webgl === null ? (
+        <div className="h-[400px] flex items-center justify-center text-muted-foreground">
+          Preparing 3D scene…
+        </div>
+      ) : webgl === false ? (
+        <div className="h-[400px] flex items-center justify-center px-6 text-center text-muted-foreground">
+          3D scene unavailable in this browser. Use the agent buttons below.
+        </div>
+      ) : (
+        <div
+          tabIndex={0}
+          role="group"
+          aria-roledescription="3D carousel"
+          aria-label="Drag to orbit the agent squad, or use arrow keys"
+          onKeyDown={onKeyDown}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          className="carousel-focus-wrapper relative h-[400px] w-full cursor-grab touch-pan-y select-none active:cursor-grabbing sm:h-[460px]"
+          style={{ height: 400 }}
         >
-          <SceneControls
-            activeIndex={activeIndex}
-            onAgentSelect={onAgentSelect}
-            paused={paused}
-            setPaused={setPaused}
-          />
-        </Canvas>
-      ) : null}
-      <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-        {AGENT_ROLES.map((role) => (
-          <Button
-            key={role}
-            onClick={() => onAgentSelect?.(role)}
-            variant={activeIndex === AGENT_ROLES.indexOf(role) ? 'default' : 'outline'}
-            aria-pressed={activeIndex === AGENT_ROLES.indexOf(role)}
+          <Canvas
+            className="!h-full !w-full"
+            dpr={[1, 1.75]}
+            camera={{ position: [0, 0.45, isNarrow ? 12.5 : 7.6], fov: isNarrow ? 44 : 38 }}
+            gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
           >
-            {role}
-          </Button>
-        ))}
+            <SceneControls
+              ref={sceneRef}
+              activeIndex={activeIndex}
+              onAgentSelect={handleSelect}
+              paused={paused}
+              draggingRef={draggingRef}
+              targetRotationRef={targetRotationRef}
+            />
+          </Canvas>
+        </div>
+      )}
+
+      <div className="relative z-10 mt-2 flex flex-wrap items-center justify-center gap-2 px-4">
+        {AGENT_ROLES.map((role, index) => {
+          const active = activeIndex === index;
+          return (
+            <Button
+              key={role}
+              type="button"
+              onClick={() => handleSelect(role)}
+              variant="ghost"
+              aria-pressed={active}
+              className={`h-11 rounded-full px-5 text-[13px] tracking-wide transition-all duration-300 ${
+                active
+                  ? 'bg-[#65f292] text-[#061217] hover:bg-[#98feb8]'
+                  : 'border border-[#65f292]/25 bg-[#061217]/70 text-[#c8ffd9]/85 hover:border-[#65f292]/60 hover:bg-[#65f292]/10 hover:text-[#e7ffed]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  index === 0 ? 'bg-[#65f292]' : index === 1 ? 'bg-[#98feb8]' : 'bg-[#ffdea6]'
+                }`}
+                aria-hidden="true"
+              />
+              {role}
+            </Button>
+          );
+        })}
       </div>
-      <div className="mt-4 flex gap-2 justify-center">
+
+      <div className="relative z-10 mt-3 flex items-center justify-center gap-2">
         <Button
           size="sm"
-          onClick={() => setPaused((p) => !p)}
-          variant="outline"
+          type="button"
+          onClick={togglePause}
+          variant="ghost"
+          aria-pressed={paused}
+          className="h-9 rounded-full border border-[#65f292]/20 bg-[#061217]/70 px-4 font-mono-ui text-[11px] text-[#c8ffd9]/85 hover:bg-[#65f292]/10 hover:text-[#e7ffed]"
         >
+          {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
           {paused ? 'Resume' : 'Pause'}
         </Button>
-        <Button size="sm" onClick={() => setActiveIndex(0)} variant="outline">
+        <Button
+          size="sm"
+          type="button"
+          onClick={handleReset}
+          variant="ghost"
+          className="h-9 rounded-full border border-[#65f292]/20 bg-[#061217]/70 px-4 font-mono-ui text-[11px] text-[#c8ffd9]/85 hover:bg-[#65f292]/10 hover:text-[#e7ffed]"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
           Reset
         </Button>
       </div>

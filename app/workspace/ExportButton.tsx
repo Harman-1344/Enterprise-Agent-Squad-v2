@@ -1,10 +1,18 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { EvidenceItem } from './EvidencePane';
+import { type EvidenceItem } from '@/lib/evidence';
 
 interface ExportButtonProps {
   evidence: EvidenceItem[];
+}
+
+function escapeTableCell(value: string): string {
+  return value.replace(/[|\n]/g, (ch) => (ch === '|' ? '\\|' : '<br>'));
+}
+
+function escapeUrl(value: string): string {
+  return value.replace(/[()]/g, (ch) => (ch === '(' ? '\\(' : '\\)'));
 }
 
 export function generateResearchMarkdown(evidence: EvidenceItem[]): string {
@@ -16,7 +24,11 @@ export function generateResearchMarkdown(evidence: EvidenceItem[]): string {
   lines.push('| Competitor | Claim | Citation | Source |');
   lines.push('| --- | --- | --- | --- |');
   for (const item of evidence) {
-    lines.push(`| | ${item.claim} | ${item.citationId} | [Source](${item.url}) |`);
+    lines.push(
+      `| | ${escapeTableCell(item.claim)} | ${escapeTableCell(
+        item.citationId
+      )} | [Source](${escapeUrl(item.url)}) |`
+    );
   }
   lines.push('');
   lines.push('## Uncertainties');
@@ -49,7 +61,12 @@ export function ExportButton({ evidence }: ExportButtonProps) {
   };
 
   return (
-    <Button onClick={handleExport} variant="outline">
+    <Button
+      type="button"
+      onClick={handleExport}
+      variant="ghost"
+      className="h-10 rounded-[8px] border border-[#65f292]/30 px-4 font-mono-ui text-[11px] uppercase tracking-[0.08em] text-[#c8ffd9] hover:border-[#65f292]/60 hover:bg-[#65f292]/10 hover:text-[#e7ffed]"
+    >
       Export Markdown
     </Button>
   );

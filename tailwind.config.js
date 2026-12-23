@@ -41,6 +41,35 @@ module.exports = {
           foreground: 'hsl(var(--popover-foreground))',
         },
       },
+      animation: {
+        'marquee': 'marquee var(--duration, 40s) infinite linear',
+        'marquee-vertical': 'marquee-vertical var(--duration, 40s) linear infinite',
+        'line-shadow': 'line-shadow 15s linear infinite',
+        'blink-cursor': 'blink-cursor 1.2s step-end infinite',
+        'retro-grid': 'retro-grid-scroll 15s linear infinite',
+      },
+      keyframes: {
+        marquee: {
+          from: { transform: 'translateX(0)' },
+          to: { transform: 'translateX(calc(-100% - var(--gap, 1rem)))' },
+        },
+        'marquee-vertical': {
+          from: { transform: 'translateY(0)' },
+          to: { transform: 'translateY(calc(-100% - var(--gap, 1rem)))' },
+        },
+        'line-shadow': {
+          '0%': { backgroundPosition: '0 0' },
+          '100%': { backgroundPosition: '100% -100%' },
+        },
+        'blink-cursor': {
+          '0%, 49%': { opacity: '1' },
+          '50%, 100%': { opacity: '0' },
+        },
+        'retro-grid-scroll': {
+          from: { transform: 'translateY(-50%)' },
+          to: { transform: 'translateY(0)' },
+        },
+      },
       borderRadius: {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',

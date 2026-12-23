@@ -18,6 +18,34 @@ test('generateResearchMarkdown includes the report title and evidence', () => {
   expect(markdown).toContain('https://example.com/nvidia-market-share');
 });
 
+test('escape pipes and newlines in table cells', () => {
+  const md = generateResearchMarkdown([
+    {
+      claim: 'Claim with | pipe\nand newline',
+      citationId: 'cite-1',
+      excerpt: 'Excerpt',
+      url: 'https://example.com/a',
+    },
+  ]);
+  // Pipes inside cells must be escaped so they don't break the markdown table.
+  expect(md).toContain('Claim with \\| pipe');
+  // Newlines inside cells must be escaped as <br>.
+  expect(md).toContain('pipe<br>and newline');
+});
+
+test('escape markdown brackets and parentheses in citation URLs', () => {
+  const md = generateResearchMarkdown([
+    {
+      claim: 'Claim',
+      citationId: 'cite-1',
+      excerpt: 'Excerpt',
+      url: 'https://example.com/a(b)c',
+    },
+  ]);
+  // Markdown link syntax [text](url) breaks if url contains unescaped parens.
+  expect(md).toContain('[Source](https://example.com/a\\(b\\)c)');
+});
+
 test('export button creates a Blob download and clicks the anchor', () => {
   const createObjectURL = vi.fn(() => 'blob:mock-url');
   const revokeObjectURL = vi.fn();

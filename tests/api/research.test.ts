@@ -2,6 +2,8 @@ import { POST } from '@/app/api/research/route';
 import { search } from '@/lib/search';
 import { complete } from '@/lib/model';
 
+// Offline orchestration tests only. Real fail-closed access is covered in research-safety.test.ts.
+vi.mock('@/lib/quota', () => ({ allow: vi.fn().mockResolvedValue({ allowed: true }) }));
 vi.mock('@/lib/search', () => ({ search: vi.fn() }));
 vi.mock('@/lib/model', () => ({ complete: vi.fn() }));
 

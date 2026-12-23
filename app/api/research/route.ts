@@ -24,10 +24,38 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
 
+  const text = (value: unknown, max: number) =>
+    typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      !Array.isArray(body.competitors) || body.competitors.length < 1 || body.competitors.length > 5 ||
+      !body.competitors.every((value) => text(value, 120)) || !text(body.market, 500) ||
+      (body.mode !== undefined && body.mode !== 'quick' && body.mode !== 'deep') ||
+      (body.sample !== undefined && typeof body.sample !== 'boolean') ||
+      (body.geography !== undefined && !text(body.geography, 120)) ||
+      (body.timeframe !== undefined && !text(body.timeframe, 120))) {
+    return NextResponse.json({ error: 'Provide 1–5 competitors and a market; check field lengths and mode.' }, { status: 400 });
+  }
+
   const { competitors, market, mode = 'quick' } = body;
 
-  if (!Array.isArray(competitors) || competitors.length === 0 || typeof market !== 'string' || !market.trim()) {
-    return NextResponse.json({ error: 'competitors and market are required' }, { status: 400 });
+  // A public sample is static. Caller-supplied inputs must never buy provider access.
+  if (body.sample === true) {
+    return NextResponse.json({
+      sample: true,
+      stages: ['complete'],
+      evidence: [],
+      recommendation: 'Illustrative sample only — not live research. Compare product scope, published pricing, and target customers before making a recommendation.',
+      uncertainties: ['No live sources were retrieved. This sample contains no verified competitor claims.'],
+      complete: true,
+    });
+  }
+
+  const quota = await allow(undefined, 1);
+  if (!quota.allowed) {
+    return NextResponse.json(
+      { error: quota.reason ?? 'quota unavailable', stages: [], evidence: [], complete: false },
+      { status: 403 },
+    );
   }
 
   if (mode === 'deep') {
@@ -39,17 +67,6 @@ export async function POST(req: Request): Promise<Response> {
       mode: 'deep',
     });
     return NextResponse.json(result);
-  }
-
-  // Live research requires quota allowance; the public sample bypasses it.
-  if (!body.sample) {
-    const quota = await allow(undefined, 1);
-    if (!quota.allowed) {
-      return NextResponse.json(
-        { error: quota.reason ?? 'quota unavailable', stages: [], evidence: [], complete: false },
-        { status: 403 },
-      );
-    }
   }
 
   const stages: string[] = [];
