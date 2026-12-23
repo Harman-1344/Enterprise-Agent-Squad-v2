@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
-import { search } from '@/lib/search';
-import { complete } from '@/lib/model';
-import { registerEvidence, EvidenceItem } from '@/lib/citations';
-import { allow } from '@/lib/quota';
+import { quickResearch } from '@/lib/research';
 import { deepResearch } from '@/lib/deep';
+import { isModelConfigured } from '@/lib/model';
+import { allow } from '@/lib/quota';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,6 +13,7 @@ interface ResearchRequest {
   timeframe?: string;
   mode: 'quick' | 'deep';
   sample?: boolean;
+  inviteId?: string;
 }
 
 export async function POST(req: Request): Promise<Response> {
@@ -26,14 +26,25 @@ export async function POST(req: Request): Promise<Response> {
 
   const text = (value: unknown, max: number) =>
     typeof value === 'string' && value.trim().length > 0 && value.length <= max;
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      !Array.isArray(body.competitors) || body.competitors.length < 1 || body.competitors.length > 5 ||
-      !body.competitors.every((value) => text(value, 120)) || !text(body.market, 500) ||
-      (body.mode !== undefined && body.mode !== 'quick' && body.mode !== 'deep') ||
-      (body.sample !== undefined && typeof body.sample !== 'boolean') ||
-      (body.geography !== undefined && !text(body.geography, 120)) ||
-      (body.timeframe !== undefined && !text(body.timeframe, 120))) {
-    return NextResponse.json({ error: 'Provide 1–5 competitors and a market; check field lengths and mode.' }, { status: 400 });
+  if (
+    !body ||
+    typeof body !== 'object' ||
+    Array.isArray(body) ||
+    !Array.isArray(body.competitors) ||
+    body.competitors.length < 1 ||
+    body.competitors.length > 5 ||
+    !body.competitors.every((value) => text(value, 120)) ||
+    !text(body.market, 500) ||
+    (body.mode !== undefined && body.mode !== 'quick' && body.mode !== 'deep') ||
+    (body.sample !== undefined && typeof body.sample !== 'boolean') ||
+    (body.geography !== undefined && !text(body.geography, 120)) ||
+    (body.timeframe !== undefined && !text(body.timeframe, 120)) ||
+    (body.inviteId !== undefined && !text(body.inviteId, 200))
+  ) {
+    return NextResponse.json(
+      { error: 'Provide 1–5 competitors and a market; check field lengths and mode.' },
+      { status: 400 },
+    );
   }
 
   const { competitors, market, mode = 'quick' } = body;
@@ -44,13 +55,18 @@ export async function POST(req: Request): Promise<Response> {
       sample: true,
       stages: ['complete'],
       evidence: [],
-      recommendation: 'Illustrative sample only — not live research. Compare product scope, published pricing, and target customers before making a recommendation.',
-      uncertainties: ['No live sources were retrieved. This sample contains no verified competitor claims.'],
+      recommendation:
+        'Illustrative sample only — not live research. Compare product scope, published pricing, and target customers before making a recommendation.',
+      uncertainties: [
+        'No live sources were retrieved. This sample contains no verified competitor claims.',
+      ],
       complete: true,
     });
   }
 
-  const quota = await allow(undefined, 1);
+  const invite = req.headers.get('x-invite-code')?.trim() || body.inviteId?.trim() || undefined;
+  const estimatedCost = mode === 'deep' ? 3 : 1;
+  const quota = await allow(invite, estimatedCost);
   if (!quota.allowed) {
     return NextResponse.json(
       { error: quota.reason ?? 'quota unavailable', stages: [], evidence: [], complete: false },
@@ -58,50 +74,72 @@ export async function POST(req: Request): Promise<Response> {
     );
   }
 
-  if (mode === 'deep') {
-    const result = await deepResearch({
-      competitors,
-      market,
-      geography: body.geography,
-      timeframe: body.timeframe,
-      mode: 'deep',
-    });
-    return NextResponse.json(result);
+  if (!isModelConfigured()) {
+    return NextResponse.json(
+      {
+        error: 'Live research unavailable: no model provider is configured.',
+        stages: [],
+        evidence: [],
+        complete: false,
+      },
+      { status: 503 },
+    );
   }
 
-  const stages: string[] = [];
-  const emit = (stage: string) => stages.push(stage);
-  emit('searching');
+  try {
+    const result =
+      mode === 'deep'
+        ? await deepResearch({
+            competitors,
+            market,
+            geography: body.geography,
+            timeframe: body.timeframe,
+            mode: 'deep',
+          })
+        : await quickResearch({
+            competitors,
+            market,
+            geography: body.geography,
+            timeframe: body.timeframe,
+            mode: 'quick',
+          });
 
-  const queries = competitors.map((c) => `${c} ${market} market share`);
-  const results = await search(queries);
+    if (!result.complete) {
+      return NextResponse.json(
+        {
+          error: 'No claim could be verified against the retrieved sources. No report was produced.',
+          stages: result.stages,
+          evidence: result.evidence,
+          uncertainties: result.uncertainties,
+          recommendation: '',
+          complete: false,
+        },
+        { status: 422 },
+      );
+    }
 
-  emit('synthesizing');
-
-  const evidence: EvidenceItem[] = [];
-  let citationId = 0;
-  for (const result of results) {
-    const id = `cite-${++citationId}`;
-    evidence.push({
-      claim: result.snippet,
-      citationId: id,
-      excerpt: result.snippet,
-      url: result.url,
-    });
+    return NextResponse.json({ ...result, sample: false });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'ModelUnavailableError') {
+      return NextResponse.json(
+        {
+          error: 'Live research unavailable: no model provider is configured.',
+          stages: [],
+          evidence: [],
+          complete: false,
+        },
+        { status: 503 },
+      );
+    }
+    return NextResponse.json(
+      {
+        error: 'Research providers failed. No report was produced; please try again.',
+        stages: [],
+        evidence: [],
+        complete: false,
+      },
+      { status: 502 },
+    );
   }
-  registerEvidence(evidence);
-
-  const synthesis = await complete(
-    `Summarize the competitive landscape for ${competitors.join(', ')} in the ${market} market.`,
-  );
-
-  emit('complete');
-
-  return NextResponse.json({
-    stages,
-    evidence,
-    recommendation: synthesis,
-    uncertainties: [],
-    complete: true,
-  });
 }

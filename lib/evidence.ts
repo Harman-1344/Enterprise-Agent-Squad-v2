@@ -3,6 +3,7 @@ export interface EvidenceItem {
   citationId: string;
   excerpt: string;
   url: string;
+  title?: string;
 }
 
 /** True only for absolute http(s) URLs with a non-empty hostname. */

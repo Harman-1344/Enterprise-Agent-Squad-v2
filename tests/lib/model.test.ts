@@ -1,12 +1,71 @@
-import { complete } from '@/lib/model';
+import { complete, isModelConfigured, ModelRequestError, ModelUnavailableError } from '@/lib/model';
 
-test('complete returns a string without a provider key', async () => {
-  const result = await complete('Summarize the GPU market.');
-  expect(typeof result).toBe('string');
-  expect(result.length).toBeGreaterThan(0);
+const ENV_KEYS = [
+  'RESEARCH_LLM_API_KEY',
+  'GROQ_API_KEY',
+  'OPENAI_API_KEY',
+  'RESEARCH_LLM_BASE_URL',
+  'RESEARCH_MODEL',
+] as const;
+
+let saved: Record<string, string | undefined> = {};
+
+beforeEach(() => {
+  saved = {};
+  for (const key of ENV_KEYS) {
+    saved[key] = process.env[key];
+    delete process.env[key];
+  }
 });
 
-test('complete accepts an explicit model option', async () => {
-  const result = await complete('Summarize the GPU market.', { model: 'other-model' });
-  expect(typeof result).toBe('string');
+afterEach(() => {
+  for (const key of ENV_KEYS) {
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+  }
+  vi.unstubAllGlobals();
+});
+
+test('fails closed when no provider key is configured', async () => {
+  expect(isModelConfigured()).toBe(false);
+  await expect(complete('Summarize the GPU market.')).rejects.toBeInstanceOf(ModelUnavailableError);
+});
+
+test('calls an OpenAI-compatible endpoint with the configured key', async () => {
+  process.env.RESEARCH_LLM_API_KEY = 'test-key';
+  process.env.RESEARCH_LLM_BASE_URL = 'https://llm.example.test/v1/';
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ choices: [{ message: { content: 'grounded answer' } }] }), {
+      status: 200,
+    }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+
+  const result = await complete('Summarize the GPU market.', {
+    system: 'Use only sources.',
+    model: 'other-model',
+  });
+
+  expect(result).toBe('grounded answer');
+  expect(isModelConfigured()).toBe(true);
+  const [url, init] = fetchMock.mock.calls[0];
+  expect(url).toBe('https://llm.example.test/v1/chat/completions');
+  expect(init.headers.Authorization).toBe('Bearer test-key');
+  const sent = JSON.parse(String(init.body));
+  expect(sent.model).toBe('other-model');
+  expect(sent.messages).toEqual([
+    { role: 'system', content: 'Use only sources.' },
+    { role: 'user', content: 'Summarize the GPU market.' },
+  ]);
+});
+
+test('surfaces provider errors instead of returning text', async () => {
+  process.env.GROQ_API_KEY = 'test-key';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: 'invalid api key' } }), { status: 401 }),
+    ),
+  );
+  await expect(complete('x')).rejects.toBeInstanceOf(ModelRequestError);
 });

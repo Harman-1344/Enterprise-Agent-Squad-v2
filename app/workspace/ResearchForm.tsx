@@ -10,6 +10,7 @@ export interface ResearchInputs {
   geography?: string;
   timeframe?: string;
   mode: 'quick' | 'deep';
+  inviteId?: string;
 }
 
 interface ResearchFormProps {
@@ -40,6 +41,7 @@ export function ResearchForm({ onSubmit, defaultCompetitor, busy = false }: Rese
   const [market, setMarket] = useState('');
   const [geography, setGeography] = useState('');
   const [timeframe, setTimeframe] = useState('');
+  const [inviteId, setInviteId] = useState('');
   const [mode, setMode] = useState<'quick' | 'deep'>('quick');
   const [errors, setErrors] = useState<{ competitors?: string; market?: string }>({});
 
@@ -67,6 +69,7 @@ export function ResearchForm({ onSubmit, defaultCompetitor, busy = false }: Rese
       market: market.trim(),
       ...(geography.trim() ? { geography: geography.trim() } : {}),
       ...(timeframe.trim() ? { timeframe: timeframe.trim() } : {}),
+      ...(inviteId.trim() ? { inviteId: inviteId.trim() } : {}),
       mode,
     });
   };
@@ -180,6 +183,25 @@ export function ResearchForm({ onSubmit, defaultCompetitor, busy = false }: Rese
             className={FIELD_CLASSES}
           />
         </div>
+      </div>
+
+      <div>
+        <label
+          htmlFor={`${uid}-invite`}
+          className="font-mono-ui text-[11px] uppercase tracking-[0.12em] text-[#98feb8]/60"
+        >
+          Invite code <span className="normal-case tracking-normal">(optional · needed for live research)</span>
+        </label>
+        <input
+          id={`${uid}-invite`}
+          type="password"
+          value={inviteId}
+          onChange={(event) => setInviteId(event.target.value)}
+          placeholder="Paste your invite code"
+          autoComplete="off"
+          spellCheck={false}
+          className={FIELD_CLASSES}
+        />
       </div>
 
       <fieldset>

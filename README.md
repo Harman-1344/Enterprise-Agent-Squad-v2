@@ -1,60 +1,52 @@
-🕵️‍♂️ Autonomous Market Intelligence Squad
+# AgentSquad v2 — AI Competitive Research
 
-Live Demo: https://enterprise-agent-squad.streamlit.app/
+Cinematic, evidence-first competitive research workspace. Built with Next.js 14 (App Router), Three.js / react-three-fiber, Tailwind, and registry components (React Bits + Magic UI + shadcn).
 
-📌 Project Description
+- Live app: https://enterprise-agent-squad-v2.vercel.app
+- Legacy Streamlit demo (preserved): https://enterprise-agent-squad.streamlit.app/
 
-The Autonomous Market Intelligence Squad is an industry-level Multi-Agent AI orchestration system designed to automate research, strategic analysis, and executive reporting. Instead of relying on a single LLM prompt, this system coordinates multiple specialized AI agents that collaborate to complete complex research workflows autonomously.
+## What works
 
-Built using CrewAI and powered by GPT-OSS 120B via Groq, the system performs factual retrieval, strategic evaluation, and professional report generation.
+- **Landing experience** — CRT/FaultyTerminal hero, interactive 3D robot squad carousel (`public/models/RobotExpressive.glb`, CC0), pipeline terminal, metrics band, capabilities, limits.
+- **Workspace** — brief form (competitors, market, geography, timeframe, Quick/Deep, optional invite code), native cancellation, labeled public sample, evidence ledger, Markdown export.
+- **Research API** (`POST /api/research`)
+  - `sample: true` returns a labeled static sample without calling any provider.
+  - Live runs require an invite code, a configured persistent quota store, and a model provider; otherwise they fail closed (403/503) with a clear error.
+  - Quick: bounded searches per competitor → synthesis → independent claim review.
+  - Deep: planning → three distinct lanes (market / pricing / positioning) → synthesis → independent claim review.
+  - Synthesis returns structured claims with citation IDs; citations not in the retrieved-source registry are removed; claims the reviewer does not find supported by the cited excerpt are omitted and listed under uncertainties. A report is marked `complete: true` only when at least one reviewed, cited claim survives.
 
-This project demonstrates the real-world power of Agentic AI in eliminating manual data gathering and transforming raw information into structured, decision-ready insights.
+## Environment variables
 
-🚀 Key Highlights
+See `.env.example`. Live research needs **all** of:
 
-Multi-Agent Architecture – Three specialized agents: Researcher, Analyst, and Editor
+| Variable | Purpose |
+| --- | --- |
+| `RESEARCH_LLM_API_KEY` (or `GROQ_API_KEY` / `OPENAI_API_KEY`) | OpenAI-compatible chat completions provider |
+| `RESEARCH_LLM_BASE_URL` | Optional; defaults to Groq when `GROQ_API_KEY` is set, otherwise OpenAI |
+| `RESEARCH_MODEL` | Model ID (e.g. `openai/gpt-oss-120b` on Groq) |
+| `LANGSEARCH_API_KEY` | Web search (LangSearch) |
+| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | Atomic daily counters |
+| `RESEARCH_INVITE_CODES` or `RESEARCH_INVITE_HASHES` | Revocable invite access |
+| `RESEARCH_DAILY_LIMIT` | Credits per invite per UTC day (quick = 1, deep = 3) |
+| `GLOBAL_SPEND_CEILING` | Global credits per UTC day across all invites |
 
-Autonomous Tool Usage – Wikipedia API integration for real-time knowledge retrieval
+Never commit real values; set them in Vercel project settings or `.env.local`.
 
-High-Speed Inference – Groq-powered GPT-OSS 120B for fast reasoning
+## Commands
 
-Interactive Web App – Built using Streamlit
+```bash
+npm install
+npm run dev        # local dev
+npm test           # vitest suite
+npx tsc --noEmit   # typecheck
+npm run build      # production build
+```
 
-Downloadable Reports – Generates professional Markdown reports
+## Quality gate (not yet passed)
 
-🏗️ How It Works
+`tests/eval/` holds the comparison set and release gate: ≥10 real requests per mode, independent review of every factual claim for entailment and source provenance, ≥95% supported claims, zero unresolved citations or fabricated URLs. Quick and Deep are gated independently. The two real-run evaluations remain `test.todo` until provider credentials, store, and spend approval are in place.
 
-Researcher Agent
-Collects relevant information using semantic search and external APIs.
+## License notes
 
-Strategy Analyst Agent
-Evaluates risks, opportunities, and strategic implications.
-
-Chief Editor Agent
-Synthesizes findings into a structured executive-level report.
-
-🛠️ Tech Stack
-
-Python 3.10
-
-CrewAI (Agent Orchestration)
-
-Groq API (`openai/gpt-oss-120b`)
-
-LangChain Community Tools
-
-Wikipedia API
-
-Streamlit
-
-python-dotenv
-
-🔗 Submission Links
-
-Deployment URL: https://enterprise-agent-squad.streamlit.app/
-
-GitHub Repository: https://github.com/Harman-1344/Enterprise-Agent-Squad
-
-📈 Why This Project Matters
-
-Traditional AI systems respond to single prompts. This project showcases how collaborative AI agents can break down complex problems into structured workflows — simulating a real enterprise research team. It represents a shift from passive AI assistants to autonomous, goal-driven AI systems.
+`public/models/RobotExpressive.glb` is CC0 1.0 (Tomás Laulhé; modifications Don McCurdy), from the three.js examples.
