@@ -53,10 +53,37 @@ test('calls an OpenAI-compatible endpoint with the configured key', async () => 
   expect(init.headers.Authorization).toBe('Bearer test-key');
   const sent = JSON.parse(String(init.body));
   expect(sent.model).toBe('other-model');
+  expect(sent.response_format).toBeUndefined();
+  expect(sent.reasoning_effort).toBeUndefined();
   expect(sent.messages).toEqual([
     { role: 'system', content: 'Use only sources.' },
     { role: 'user', content: 'Summarize the GPU market.' },
   ]);
+});
+
+test('sends Groq JSON-mode and reasoning effort to Groq, and rejects truncated output', async () => {
+  process.env.GROQ_API_KEY = 'test-key';
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"claims":[]}' } }] }),
+        { status: 200 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: '{"claims":[' } }] }),
+        { status: 200 },
+      ),
+    );
+  vi.stubGlobal('fetch', fetchMock);
+
+  expect(await complete('x', { json: true })).toBe('{"claims":[]}');
+  const sent = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+  expect(sent.response_format).toEqual({ type: 'json_object' });
+  expect(sent.reasoning_effort).toBe('low');
+  await expect(complete('x', { json: true })).rejects.toThrow(/truncated/i);
 });
 
 test('surfaces provider errors instead of returning text', async () => {

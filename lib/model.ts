@@ -5,6 +5,17 @@ export interface ModelOptions {
   maxTokens?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Ask the provider for a strict JSON object response. */
+  json?: boolean;
+  /** Reasoning effort for reasoning models (e.g. gpt-oss on Groq). */
+  reasoningEffort?: 'low' | 'medium' | 'high';
+}
+
+const EFFORTS = new Set(['low', 'medium', 'high']);
+
+function defaultReasoningEffort(): 'low' | 'medium' | 'high' | undefined {
+  const raw = (process.env.RESEARCH_REASONING_EFFORT || 'low').trim().toLowerCase();
+  return EFFORTS.has(raw) ? (raw as 'low' | 'medium' | 'high') : 'low';
 }
 
 export interface ChatMessage {
@@ -41,7 +52,14 @@ function apiKey(): string {
 function baseUrl(): string {
   const explicit = process.env.RESEARCH_LLM_BASE_URL?.trim();
   if (explicit) return explicit.replace(/\/+$/, '');
-  return process.env.GROQ_API_KEY ? DEFAULT_GROQ_BASE_URL : DEFAULT_OPENAI_BASE_URL;
+  if (process.env.GROQ_API_KEY) return DEFAULT_GROQ_BASE_URL;
+  if (process.env.OPENAI_API_KEY) return DEFAULT_OPENAI_BASE_URL;
+  return DEFAULT_GROQ_BASE_URL;
+}
+
+/** Groq-specific fields (`response_format`, `reasoning_effort`) apply only to Groq. */
+function isGroq(): boolean {
+  return /(^|\.)groq\.com/i.test(baseUrl());
 }
 
 /** True when an OpenAI-compatible model provider key is configured. */
@@ -84,6 +102,10 @@ export async function chat(
         messages,
         temperature: options.temperature ?? 0.2,
         max_tokens: options.maxTokens ?? 1200,
+        ...(options.json && isGroq() ? { response_format: { type: 'json_object' } } : {}),
+        ...(isGroq() && (options.reasoningEffort ?? defaultReasoningEffort())
+          ? { reasoning_effort: options.reasoningEffort ?? defaultReasoningEffort() }
+          : {}),
       }),
       signal: controller.signal,
     });
@@ -102,7 +124,11 @@ export async function chat(
     }
 
     const payload = await response.json();
-    const content = payload?.choices?.[0]?.message?.content;
+    const choice = payload?.choices?.[0];
+    if (choice?.finish_reason === 'length') {
+      throw new ModelRequestError('Model provider response was truncated.');
+    }
+    const content = choice?.message?.content;
     if (typeof content !== 'string' || content.trim().length === 0) {
       throw new ModelRequestError('Model provider returned an empty response.');
     }

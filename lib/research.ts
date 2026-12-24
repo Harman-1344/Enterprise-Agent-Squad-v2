@@ -215,7 +215,11 @@ export async function runResearch(
       content: `${briefLine(brief)}\n\nSources:\n${sourcesBlock(evidence)}\n\nReturn the JSON now.`,
     },
   ];
-  const synthesisRaw = await chat(synthesisMessages, { maxTokens: 1400, signal });
+  const synthesisRaw = await chat(synthesisMessages, {
+    maxTokens: 4000,
+    json: true,
+    signal,
+  });
   const parsed = parseJsonObject(synthesisRaw);
 
   if (!parsed || !Array.isArray(parsed.claims)) {
@@ -286,7 +290,7 @@ export async function runResearch(
           content: `Review these claims:\n${JSON.stringify(reviewPayload)}\n\nReturn the JSON now.`,
         },
       ],
-      { maxTokens: 1200, signal },
+      { maxTokens: 3000, json: true, signal },
     );
     const parsedReview = parseJsonObject(reviewRaw);
     if (parsedReview && Array.isArray(parsedReview.reviews)) {
