@@ -20,3 +20,6 @@ market_report.md
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+
+# Evaluation outputs (generated)
+tests/eval/results/

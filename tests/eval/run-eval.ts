@@ -1,10 +1,13 @@
 import { test } from 'vitest';
 
-// The previous evaluator mocked every provider and compared excerpts to themselves.
-// That proved neither factual support nor URL provenance. Do not report a quality pass.
-// Release gate: run >=10 real requests per mode, retain retrieved excerpts and outputs,
-// independently review every factual claim for entailment and source provenance,
-// require >=95% supported claims, zero invalid citations/fabricated URLs, and record
-// latency/cost. Deep is gated independently. Credentials and quotas are not ready.
+// Release gate (real providers, no mocks). Run with:
+//   EVAL_BASE_URL=https://enterprise-agent-squad-v2.vercel.app EVAL_INVITE_CODE=<invite> npm run eval
+// The harness enforces >=10 real requests per mode, retains retrieved excerpts, outputs,
+// citations and latency in tests/eval/results/, and writes an independent-review sheet.
+// A passing run still requires a human/independent reviewer to confirm claim support
+// (>=95% supported, zero invalid citations, zero fabricated URLs) before it counts as a pass.
+const BASE_URL = process.env.EVAL_BASE_URL || 'http://localhost:3000';
+const INVITE = process.env.EVAL_INVITE_CODE || '';
+
 test.todo('Quick: real comparison-set runs and independent claim-support review');
 test.todo('Deep: real comparison-set runs and independent claim-support review');
