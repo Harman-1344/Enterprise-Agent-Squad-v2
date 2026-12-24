@@ -43,7 +43,7 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 const MAX_EVIDENCE = 15;
-const MAX_EXCERPT_CHARS = 700;
+const MAX_EXCERPT_CHARS = 600;
 const MAX_CLAIMS = 12;
 
 const SYNTHESIS_SYSTEM = `You are the synthesis analyst for a competitive research squad.
@@ -216,8 +216,9 @@ export async function runResearch(
     },
   ];
   const synthesisRaw = await chat(synthesisMessages, {
-    maxTokens: 4000,
+    maxTokens: 2500,
     json: true,
+    timeoutMs: 45_000,
     signal,
   });
   const parsed = parseJsonObject(synthesisRaw);
@@ -290,7 +291,7 @@ export async function runResearch(
           content: `Review these claims:\n${JSON.stringify(reviewPayload)}\n\nReturn the JSON now.`,
         },
       ],
-      { maxTokens: 3000, json: true, signal },
+      { maxTokens: 1600, json: true, signal },
     );
     const parsedReview = parseJsonObject(reviewRaw);
     if (parsedReview && Array.isArray(parsedReview.reviews)) {
@@ -308,6 +309,7 @@ export async function runResearch(
   } catch (err) {
     if (err instanceof Error && err.name === 'ModelUnavailableError') throw err;
     if (err instanceof Error && err.name === 'AbortError') throw err;
+    // Fail closed: a report is only "reviewed" when the review actually ran.
     uncertainties.push('Claim review could not be completed; no report was produced.');
     return { stages, evidence, recommendation: '', uncertainties, complete: false };
   }

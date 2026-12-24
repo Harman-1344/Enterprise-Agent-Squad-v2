@@ -62,6 +62,48 @@ function isGroq(): boolean {
   return /(^|\.)groq\.com/i.test(baseUrl());
 }
 
+/** Parses Retry-After (seconds) or Groq's x-ratelimit-reset-tokens (e.g. "2.5s") into ms. */
+function retryDelayMs(response: Response, attempt: number): number {
+  const parseDuration = (raw: string | null): number | null => {
+    if (!raw) return null;
+    const value = raw.trim();
+    if (/^\d+(\.\d+)?$/.test(value)) return Number(value) * 1000;
+    const match = /^(\d+(?:\.\d+)?)\s*(ms|s|m)$/i.exec(value);
+    if (!match) return null;
+    const n = Number(match[1]);
+    return match[2].toLowerCase() === 'ms' ? n : match[2].toLowerCase() === 'm' ? n * 60_000 : n * 1000;
+  };
+  const derived =
+    parseDuration(response.headers.get('retry-after')) ??
+    parseDuration(response.headers.get('x-ratelimit-reset-tokens')) ??
+    (attempt + 1) * 3000;
+  return Math.max(500, Math.min(derived + 250, 20_000));
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const aborted = new Error('Request aborted');
+      aborted.name = 'AbortError';
+      reject(aborted);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      const aborted = new Error('Request aborted');
+      aborted.name = 'AbortError';
+      reject(aborted);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+const MAX_RATE_LIMIT_RETRIES = 2;
+
 /** True when an OpenAI-compatible model provider key is configured. */
 export function isModelConfigured(): boolean {
   return apiKey().length > 0;
@@ -90,25 +132,32 @@ export async function chat(
     else external.addEventListener('abort', onAbort, { once: true });
   }
 
+  const requestInit = (): RequestInit => ({
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: options.temperature ?? 0.2,
+      max_tokens: options.maxTokens ?? 1200,
+      ...(options.json && isGroq() ? { response_format: { type: 'json_object' } } : {}),
+      ...(isGroq() && (options.reasoningEffort ?? defaultReasoningEffort())
+        ? { reasoning_effort: options.reasoningEffort ?? defaultReasoningEffort() }
+        : {}),
+    }),
+    signal: controller.signal,
+  });
+
   try {
-    const response = await fetch(`${baseUrl()}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: options.temperature ?? 0.2,
-        max_tokens: options.maxTokens ?? 1200,
-        ...(options.json && isGroq() ? { response_format: { type: 'json_object' } } : {}),
-        ...(isGroq() && (options.reasoningEffort ?? defaultReasoningEffort())
-          ? { reasoning_effort: options.reasoningEffort ?? defaultReasoningEffort() }
-          : {}),
-      }),
-      signal: controller.signal,
-    });
+    let response: Response;
+    for (let attempt = 0; ; attempt += 1) {
+      response = await fetch(`${baseUrl()}/chat/completions`, requestInit());
+      if (response.status !== 429 || attempt >= MAX_RATE_LIMIT_RETRIES) break;
+      await abortableSleep(retryDelayMs(response, attempt), external);
+    }
 
     if (!response.ok) {
       let detail = '';

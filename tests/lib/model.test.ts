@@ -86,6 +86,40 @@ test('sends Groq JSON-mode and reasoning effort to Groq, and rejects truncated o
   await expect(complete('x', { json: true })).rejects.toThrow(/truncated/i);
 });
 
+test('retries a 429 rate-limit response and then succeeds', async () => {
+  process.env.GROQ_API_KEY = 'test-key';
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { message: 'rate limit' } }), {
+        status: 429,
+        headers: { 'retry-after': '0.01' },
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 }),
+    );
+  vi.stubGlobal('fetch', fetchMock);
+  expect(await complete('x')).toBe('ok');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('gives up after bounded retries on persistent 429', async () => {
+  process.env.GROQ_API_KEY = 'test-key';
+  const fetchMock = vi
+    .fn()
+    .mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ error: { message: 'rate limit' } }), {
+          status: 429,
+          headers: { 'retry-after': '0.01' },
+        }),
+    );
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(complete('x')).rejects.toThrow(/429/);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
 test('surfaces provider errors instead of returning text', async () => {
   process.env.GROQ_API_KEY = 'test-key';
   vi.stubGlobal(

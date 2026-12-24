@@ -21,6 +21,7 @@ const arg = (name, fallback) => {
 };
 const modeArg = arg('--mode', 'both');
 const limit = Number(arg('--limit', '0')) || 0;
+const pauseMs = Number(arg('--pause', '12000')) || 0;
 const outDir = path.join(root, 'tests', 'eval', 'results');
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -51,6 +52,21 @@ function stripCodeFence(text) {
 }
 
 async function runOne(row, mode) {
+  // One retry on a transient provider failure (502, or a 422 with no evidence at all,
+  // which happens when the search provider is rate limited) with a backoff; semantic
+  // rejections (422 with evidence) are final.
+  let result = await requestOnce(row, mode);
+  const transient =
+    !result.ok &&
+    (result.status === 502 || (result.status === 422 && (result.evidence?.length ?? 0) === 0));
+  if (transient) {
+    await new Promise((resolve) => setTimeout(resolve, 15000));
+    result = await requestOnce(row, mode);
+  }
+  return result;
+}
+
+async function requestOnce(row, mode) {
   const started = Date.now();
   const body = {
     competitors: row.competitors,
@@ -192,6 +208,7 @@ async function main() {
           `ms=${result.latencyMs} evidence=${validation.evidenceCount} claims=${validation.claimCount} ` +
           `issues=${validation.issues.length}${result.error ? ` error=${result.error}` : ''}`,
       );
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
     }
     const file = path.join(outDir, `${mode}.json`);
     fs.writeFileSync(
