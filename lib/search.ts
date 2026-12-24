@@ -42,7 +42,7 @@ export async function search(queries: string[], signal?: AbortSignal): Promise<S
         body: JSON.stringify({
           query,
           count: 5,
-          contents: { text: { maxCharacters: 500 } },
+          contents: { text: { maxCharacters: 1200 } },
         }),
         ...(signal ? { signal } : {}),
       });

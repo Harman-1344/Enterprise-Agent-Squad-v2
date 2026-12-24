@@ -42,8 +42,8 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-const MAX_EVIDENCE = 15;
-const MAX_EXCERPT_CHARS = 600;
+const MAX_EVIDENCE = 14;
+const MAX_EXCERPT_CHARS = 1200;
 const MAX_CLAIMS = 12;
 
 const SYNTHESIS_SYSTEM = `You are the synthesis analyst for a competitive research squad.
@@ -54,6 +54,8 @@ Rules:
 - Every claim must be directly supported by at least one of its cited excerpts.
 - Each claim must cite one or more citation IDs copied exactly from the source list.
 - Do not put citation markers inside claim text.
+- Every number, price, currency, date, percentage, country and qualifier in a claim must appear in the cited excerpt itself. If the excerpt lacks the country, currency or scope, omit that detail from the claim and list it under uncertainties.
+- Do not merge facts from different excerpts into one claim unless every cited excerpt supports the whole claim.
 - Quick mode = focused landscape overview. Deep mode = market, pricing and positioning.
 - Prefer 3-8 specific claims; fewer is fine when sources are thin.
 - Put missing or conflicting information in uncertainties instead of guessing.`;
@@ -63,9 +65,10 @@ For each claim, decide whether the cited source excerpts directly entail it.
 Return strict JSON only, with this shape:
 {"reviews":[{"index":0,"supported":true,"reason":"short justification"}]}
 Rules:
-- supported=true only when the excerpt itself states or directly implies the claim.
-- Numbers, prices, dates and percentages must appear in the cited excerpt(s) to be supported.
-- If a claim overstates, generalises, or relies on outside knowledge, supported=false.
+- supported=true only when the excerpt itself states or directly entails the claim.
+- A faithful paraphrase that keeps the same meaning as an explicit statement in the excerpt is supported.
+- Numbers, prices, dates, percentages, currencies and countries must appear in the cited excerpt(s) to be supported. A detail the excerpt does not contain makes the claim unsupported.
+- If a claim overstates, generalises, adds a causal link, or relies on outside knowledge, supported=false.
 - Return exactly one review for every claim index.`;
 
 function clean(value: string): string {
