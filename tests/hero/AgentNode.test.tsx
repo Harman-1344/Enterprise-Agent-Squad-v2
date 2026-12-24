@@ -1,5 +1,5 @@
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyProps } from '@react-three/fiber';
 import { Group } from 'three';
@@ -17,18 +17,15 @@ vi.mock('@react-three/drei', () => ({
     applyProps(new Group(), groupProps);
     return <div className={className}>{children}</div>;
   },
-  // The 3D model is loaded client-side only; keep this SSR test focused on labels.
+  // The 3D model is loaded client-side only; keep this test focused on labels.
   useGLTF: () => ({ scene: { traverse: () => {} }, animations: [] }),
   useAnimations: () => ({ actions: {}, names: [], clips: [], mixer: {} }),
 }));
 
 describe('AgentNode labels', () => {
-  it('renders the visible role without forwarding DOM ARIA props to Three', () => {
-    let markup = '';
-    expect(() => {
-      markup = renderToStaticMarkup(<AgentNode role="Researcher" position={[0, 0, 0]} />);
-    }).not.toThrow();
-    expect(markup).toContain('Researcher');
-    expect(markup).toContain('agent-label');
+  it('renders the visible role without forwarding DOM ARIA props to Three', async () => {
+    expect(() => render(<AgentNode role="Researcher" position={[0, 0, 0]} />)).not.toThrow();
+    expect(await screen.findByText('Researcher')).toBeInTheDocument();
+    expect(document.querySelector('.agent-label')).not.toBeNull();
   });
 });

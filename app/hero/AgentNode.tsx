@@ -155,8 +155,15 @@ export function AgentNode({
   index = 0,
 }: AgentNodeProps) {
   const [hovered, setHovered] = useState(false);
+  const [labelReady, setLabelReady] = useState(false);
   const floatRef = useRef<Group>(null);
   const phase = role === 'Researcher' ? 0 : role === 'Analyst' ? 1.8 : 3.6;
+
+  useEffect(() => {
+    // Mount the DOM label after the R3F scene graph is attached; drei's Html
+    // portal can otherwise drop the first label under React 19 concurrent mount.
+    setLabelReady(true);
+  }, []);
 
   useFrame((state, delta) => {
     if (!floatRef.current) return;
@@ -208,9 +215,11 @@ export function AgentNode({
           </Suspense>
         </ModelBoundary>
 
-        <Html position={[0, index === 1 ? 1.8 : 1.6, 0]} center className="agent-label">
-          {role}
-        </Html>
+        {labelReady && (
+          <Html position={[0, index === 1 ? 1.8 : 1.6, 0]} center className="agent-label">
+            {role}
+          </Html>
+        )}
       </group>
     </group>
   );

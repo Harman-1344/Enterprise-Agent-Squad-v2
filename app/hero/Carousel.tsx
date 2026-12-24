@@ -173,7 +173,11 @@ export function Carousel({
     draggingRef.current = true;
     pointerIdRef.current = event.pointerId;
     lastXRef.current = event.clientX;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Pointer capture can fail for synthetic or already-released pointers.
+    }
   }, []);
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -190,7 +194,11 @@ export function Carousel({
     if (event.pointerId !== pointerIdRef.current) return;
     draggingRef.current = false;
     pointerIdRef.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // Pointer was already released or never captured.
+    }
   }, []);
 
   const onKeyDown = useCallback(
