@@ -42,6 +42,58 @@ test('unmount aborts an in-flight request', () => {
   expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
 });
 
+test('streams stage updates, evidence and the final report over SSE', async () => {
+  const evidence = [
+    {
+      claim: 'NVIDIA leads.',
+      citationId: 'cite-1',
+      excerpt: 'Excerpt.',
+      url: 'https://example.com/a',
+    },
+  ];
+  const sse = [
+    'event: stage\ndata: {"stage":"searching"}',
+    `event: evidence\ndata: ${JSON.stringify({ evidence })}`,
+    'event: stage\ndata: {"stage":"synthesizing"}',
+    'event: stage\ndata: {"stage":"reviewing"}',
+    `event: report\ndata: ${JSON.stringify({
+      complete: true,
+      sample: false,
+      evidence,
+      recommendation: 'Grounded [cite-1].',
+      uncertainties: ['Gap.'],
+    })}`,
+    '',
+  ].join('\n\n');
+  const fetcher = vi.fn().mockResolvedValue(
+    new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+  );
+  vi.stubGlobal('fetch', fetcher);
+  const onEvidence = vi.fn();
+  render(<ResearchRunner inputs={inputs} onEvidence={onEvidence} />);
+
+  expect(await screen.findByText('Grounded [cite-1].')).toBeInTheDocument();
+  expect(screen.getByTestId('research-stage')).toHaveAttribute('data-stage', 'complete');
+  expect(onEvidence).toHaveBeenCalledWith(evidence);
+  expect(screen.getByText('Gap.')).toBeInTheDocument();
+  const init = fetcher.mock.calls[0][1];
+  expect(init.headers.Accept).toBe('text/event-stream');
+  expect(JSON.parse(init.body).stream).toBe(true);
+});
+
+test('shows a stream error event as an interrupted request', async () => {
+  const sse = 'event: stage\ndata: {"stage":"searching"}\n\nevent: error\ndata: {"error":"No verified claims."}\n\n';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    ),
+  );
+  render(<ResearchRunner inputs={inputs} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('No verified claims.');
+  expect(screen.getByTestId('research-stage')).toHaveAttribute('data-stage', 'error');
+});
+
 test('does not mark incomplete responses complete', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ complete: false, evidence: [] }))));
   render(<ResearchRunner inputs={inputs} />);

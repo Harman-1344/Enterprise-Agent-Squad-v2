@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { quickResearch } from '@/lib/research';
+import { quickResearch, type ResearchEvent } from '@/lib/research';
 import { deepResearch } from '@/lib/deep';
 import { isModelConfigured } from '@/lib/model';
 import { allow } from '@/lib/quota';
@@ -13,7 +13,33 @@ interface ResearchRequest {
   timeframe?: string;
   mode: 'quick' | 'deep';
   sample?: boolean;
+  stream?: boolean;
   inviteId?: string;
+}
+
+const SSE_HEADERS = {
+  'Content-Type': 'text/event-stream; charset=utf-8',
+  'Cache-Control': 'no-cache, no-transform',
+  Connection: 'keep-alive',
+  'X-Accel-Buffering': 'no',
+};
+
+function errorBody(error: string, extra: Record<string, unknown> = {}) {
+  return { error, stages: [], evidence: [], complete: false, ...extra };
+}
+
+function failure(err: unknown): { status: number; body: Record<string, unknown> } {
+  const name = err instanceof Error ? err.name : '';
+  if (name === 'ModelUnavailableError') {
+    return {
+      status: 503,
+      body: errorBody('Live research unavailable: no model provider is configured.'),
+    };
+  }
+  return {
+    status: 502,
+    body: errorBody('Research providers failed. No report was produced; please try again.'),
+  };
 }
 
 export async function POST(req: Request): Promise<Response> {
@@ -37,6 +63,7 @@ export async function POST(req: Request): Promise<Response> {
     !text(body.market, 500) ||
     (body.mode !== undefined && body.mode !== 'quick' && body.mode !== 'deep') ||
     (body.sample !== undefined && typeof body.sample !== 'boolean') ||
+    (body.stream !== undefined && typeof body.stream !== 'boolean') ||
     (body.geography !== undefined && !text(body.geography, 120)) ||
     (body.timeframe !== undefined && !text(body.timeframe, 120)) ||
     (body.inviteId !== undefined && !text(body.inviteId, 200))
@@ -86,60 +113,104 @@ export async function POST(req: Request): Promise<Response> {
     );
   }
 
-  try {
-    const result =
-      mode === 'deep'
-        ? await deepResearch({
-            competitors,
-            market,
-            geography: body.geography,
-            timeframe: body.timeframe,
-            mode: 'deep',
-          })
-        : await quickResearch({
-            competitors,
-            market,
-            geography: body.geography,
-            timeframe: body.timeframe,
-            mode: 'quick',
-          });
+  const brief = {
+    competitors,
+    market,
+    geography: body.geography,
+    timeframe: body.timeframe,
+    mode,
+  };
 
-    if (!result.complete) {
-      return NextResponse.json(
-        {
-          error: 'No claim could be verified against the retrieved sources. No report was produced.',
-          stages: result.stages,
-          evidence: result.evidence,
-          uncertainties: result.uncertainties,
-          recommendation: '',
-          complete: false,
-        },
-        { status: 422 },
-      );
-    }
+  const wantsStream =
+    body.stream === true || (req.headers.get('accept') || '').includes('text/event-stream');
 
-    return NextResponse.json({ ...result, sample: false });
-  } catch (err) {
-    const name = err instanceof Error ? err.name : '';
-    if (name === 'ModelUnavailableError') {
-      return NextResponse.json(
-        {
-          error: 'Live research unavailable: no model provider is configured.',
-          stages: [],
-          evidence: [],
-          complete: false,
-        },
-        { status: 503 },
-      );
+  if (!wantsStream) {
+    try {
+      const result =
+        mode === 'deep' ? await deepResearch(brief) : await quickResearch(brief);
+
+      if (!result.complete) {
+        return NextResponse.json(
+          {
+            error: 'No claim could be verified against the retrieved sources. No report was produced.',
+            stages: result.stages,
+            evidence: result.evidence,
+            uncertainties: result.uncertainties,
+            recommendation: '',
+            complete: false,
+          },
+          { status: 422 },
+        );
+      }
+
+      return NextResponse.json({ ...result, sample: false });
+    } catch (err) {
+      const { status, body: errBody } = failure(err);
+      return NextResponse.json(errBody, { status });
     }
-    return NextResponse.json(
-      {
-        error: 'Research providers failed. No report was produced; please try again.',
-        stages: [],
-        evidence: [],
-        complete: false,
-      },
-      { status: 502 },
-    );
   }
+
+  const abort = new AbortController();
+  const onReqAbort = () => abort.abort();
+  if (req.signal.aborted) abort.abort();
+  else req.signal.addEventListener('abort', onReqAbort, { once: true });
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let closed = false;
+      const send = (event: string, data: unknown) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          closed = true;
+        }
+      };
+      const onEvent = (event: ResearchEvent) => {
+        if (event.type === 'stage') send('stage', { stage: event.stage });
+        else send('evidence', { evidence: event.evidence });
+      };
+
+      try {
+        const result =
+          mode === 'deep'
+            ? await deepResearch(brief, undefined, { signal: abort.signal, onEvent })
+            : await quickResearch(brief, undefined, { signal: abort.signal, onEvent });
+
+        if (abort.signal.aborted) return;
+
+        if (!result.complete) {
+          send('error', {
+            error: 'No claim could be verified against the retrieved sources. No report was produced.',
+            complete: false,
+            stages: result.stages,
+            evidence: result.evidence,
+            uncertainties: result.uncertainties,
+            recommendation: '',
+          });
+          return;
+        }
+
+        send('report', { ...result, sample: false });
+      } catch (err) {
+        if (abort.signal.aborted) return;
+        send('error', failure(err).body);
+      } finally {
+        req.signal.removeEventListener('abort', onReqAbort);
+        if (!closed) {
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed by client cancellation.
+          }
+        }
+      }
+    },
+    cancel() {
+      abort.abort();
+    },
+  });
+
+  return new Response(stream, { headers: SSE_HEADERS });
 }

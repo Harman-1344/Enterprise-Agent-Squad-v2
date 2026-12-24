@@ -53,6 +53,53 @@ test('/api/research quick returns evidence with valid citation IDs', async () =>
   expect(body.recommendation).toContain('NVIDIA leads the GPU market');
 });
 
+test('streams stage, evidence and report events when the client asks for SSE', async () => {
+  const res = await POST(
+    new Request('http://localhost/api/research', {
+      method: 'POST',
+      headers: { Accept: 'text/event-stream' },
+      body: JSON.stringify({ competitors: ['NVIDIA'], market: 'GPU market', mode: 'quick' }),
+    }),
+  );
+  expect(res.status).toBe(200);
+  expect(res.headers.get('content-type')).toContain('text/event-stream');
+  const text = await res.text();
+  const events = text
+    .trim()
+    .split('\n\n')
+    .map((chunk) => ({
+      event: /^event: (.+)$/m.exec(chunk)?.[1],
+      data: JSON.parse(/^data: (.+)$/m.exec(chunk)?.[1] ?? '{}'),
+    }));
+  expect(events.filter((e) => e.event === 'stage').map((e) => e.data.stage)).toEqual([
+    'searching',
+    'synthesizing',
+    'reviewing',
+    'complete',
+  ]);
+  expect(events.find((e) => e.event === 'evidence')?.data.evidence).toHaveLength(1);
+  const report = events.find((e) => e.event === 'report')?.data;
+  expect(report.complete).toBe(true);
+  expect(report.recommendation).toContain('[cite-1]');
+});
+
+test('streams an error event when no claim survives review', async () => {
+  mockModel(
+    [{ text: 'NVIDIA will double revenue next year.', citationIds: ['cite-1'] }],
+    [{ index: 0, supported: false, reason: 'Not stated.' }],
+  );
+  const res = await POST(
+    new Request('http://localhost/api/research', {
+      method: 'POST',
+      headers: { Accept: 'text/event-stream' },
+      body: JSON.stringify({ competitors: ['NVIDIA'], market: 'GPU market', mode: 'quick' }),
+    }),
+  );
+  const text = await res.text();
+  expect(text).toContain('event: error');
+  expect(text).not.toContain('event: report');
+});
+
 test('/api/research deep returns a completed report via deepResearch', async () => {
   const res = await POST(
     request({ competitors: ['NVIDIA'], market: 'GPU market', mode: 'deep' }),

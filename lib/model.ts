@@ -4,6 +4,7 @@ export interface ModelOptions {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface ChatMessage {
@@ -64,6 +65,12 @@ export async function chat(
   const timeoutMs = options.timeoutMs ?? 30_000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const external = options.signal;
+  const onAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onAbort, { once: true });
+  }
 
   try {
     const response = await fetch(`${baseUrl()}/chat/completions`, {
@@ -101,6 +108,11 @@ export async function chat(
     }
     return content.trim();
   } catch (err) {
+    if (external?.aborted) {
+      const aborted = new Error('Request aborted');
+      aborted.name = 'AbortError';
+      throw aborted;
+    }
     if (err instanceof ModelUnavailableError || err instanceof ModelRequestError) throw err;
     if ((err as { name?: string })?.name === 'AbortError') {
       throw new ModelRequestError('Model provider timed out.');
@@ -108,6 +120,7 @@ export async function chat(
     throw new ModelRequestError('Model provider request failed.');
   } finally {
     clearTimeout(timer);
+    external?.removeEventListener('abort', onAbort);
   }
 }
 

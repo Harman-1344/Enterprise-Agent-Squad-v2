@@ -6,7 +6,7 @@ export interface SearchResult {
 
 const LANGSEARCH_ENDPOINT = 'https://api.langsearch.com/v1/web-search';
 
-export async function search(queries: string[]): Promise<SearchResult[]> {
+export async function search(queries: string[], signal?: AbortSignal): Promise<SearchResult[]> {
   if (!Array.isArray(queries)) {
     throw new Error('search: queries must be an array');
   }
@@ -27,6 +27,11 @@ export async function search(queries: string[]): Promise<SearchResult[]> {
   // arbitrary URL fetching beyond the LangSearch web-search endpoint.
   const results: SearchResult[] = [];
   for (const query of queries) {
+    if (signal?.aborted) {
+      const aborted = new Error('Request aborted');
+      aborted.name = 'AbortError';
+      throw aborted;
+    }
     try {
       const response = await fetch(LANGSEARCH_ENDPOINT, {
         method: 'POST',
@@ -39,6 +44,7 @@ export async function search(queries: string[]): Promise<SearchResult[]> {
           count: 5,
           contents: { text: { maxCharacters: 500 } },
         }),
+        ...(signal ? { signal } : {}),
       });
 
       if (!response.ok) {
@@ -56,7 +62,12 @@ export async function search(queries: string[]): Promise<SearchResult[]> {
           snippet: page.text ?? page.snippet ?? '',
         });
       }
-    } catch {
+    } catch (err) {
+      if (signal?.aborted) {
+        const aborted = new Error('Request aborted');
+        aborted.name = 'AbortError';
+        throw aborted;
+      }
       // Network or parse failure on one query must not abort the whole batch.
       continue;
     }

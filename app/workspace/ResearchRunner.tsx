@@ -24,6 +24,43 @@ const STAGE_COPY: Record<Stage, string> = {
   error: 'interrupted',
 };
 
+const STAGE_LABELS: Record<string, string> = {
+  planning: 'planning research lanes',
+  searching: 'searching sources',
+  synthesizing: 'synthesizing cited claims',
+  reviewing: 'reviewing claims against excerpts',
+};
+
+const QUICK_ORDER = ['searching', 'synthesizing', 'reviewing'];
+const DEEP_ORDER = ['planning', 'searching', 'synthesizing', 'reviewing'];
+
+interface StreamPayload {
+  stage?: string;
+  evidence?: EvidenceItem[];
+  error?: string;
+  complete?: boolean;
+  recommendation?: unknown;
+  uncertainties?: unknown;
+  sample?: unknown;
+}
+
+function parseReport(body: StreamPayload): Report {
+  if (
+    body.complete !== true ||
+    typeof body.recommendation !== 'string' ||
+    !Array.isArray(body.evidence) ||
+    !Array.isArray(body.uncertainties) ||
+    !body.uncertainties.every((item: unknown) => typeof item === 'string')
+  ) {
+    throw new Error('Research did not return a complete report.');
+  }
+  return {
+    recommendation: body.recommendation,
+    uncertainties: body.uncertainties,
+    sample: body.sample === true,
+  };
+}
+
 export function ResearchRunner({
   inputs,
   sample = false,
@@ -32,6 +69,7 @@ export function ResearchRunner({
   onRunningChange,
 }: ResearchRunnerProps) {
   const [stage, setStage] = useState<Stage>('idle');
+  const [activeStage, setActiveStage] = useState('searching');
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
   const controllerRef = useRef<AbortController | null>(null);
@@ -52,6 +90,8 @@ export function ResearchRunner({
 
     const controller = new AbortController();
     controllerRef.current = controller;
+    const order = inputs.mode === 'deep' ? DEEP_ORDER : QUICK_ORDER;
+    setActiveStage(order[0]);
     setStage('requesting');
     runningCallback.current?.(true);
 
@@ -71,33 +111,79 @@ export function ResearchRunner({
       try {
         const response = await fetch('/api/research', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...inputs, sample }),
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+          },
+          body: JSON.stringify({ ...inputs, sample, stream: true }),
           signal,
         });
-        const body = await response.json();
         if (controller.signal.aborted) return;
         if (!response.ok) {
-          throw new Error(
-            typeof body.error === 'string' ? body.error : 'Research request failed.'
-          );
+          let message = 'Research request failed.';
+          try {
+            const body = await response.json();
+            if (typeof body?.error === 'string') message = body.error;
+          } catch {
+            // Non-JSON error body.
+          }
+          throw new Error(message);
         }
-        if (
-          body.complete !== true ||
-          typeof body.recommendation !== 'string' ||
-          !Array.isArray(body.evidence) ||
-          !Array.isArray(body.uncertainties) ||
-          !body.uncertainties.every((item: unknown) => typeof item === 'string')
-        ) {
-          throw new Error('Research did not return a complete report.');
+
+        const contentType = response.headers.get('content-type') || '';
+        let finalReport: Report | null = null;
+
+        if (contentType.includes('text/event-stream') && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const handleEvent = (event: string, data: StreamPayload) => {
+            if (event === 'stage' && typeof data.stage === 'string') {
+              setActiveStage(data.stage);
+            } else if (event === 'evidence' && Array.isArray(data.evidence)) {
+              evidenceCallback.current?.(data.evidence);
+            } else if (event === 'report') {
+              finalReport = parseReport(data);
+              evidenceCallback.current?.(data.evidence ?? []);
+              setReport(finalReport);
+              setStage('complete');
+            } else if (event === 'error') {
+              throw new Error(
+                typeof data.error === 'string' ? data.error : 'Research request failed.'
+              );
+            }
+          };
+
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let boundary = buffer.indexOf('\n\n');
+            while (boundary !== -1) {
+              const chunk = buffer.slice(0, boundary);
+              buffer = buffer.slice(boundary + 2);
+              let event = 'message';
+              let dataText = '';
+              for (const line of chunk.split('\n')) {
+                if (line.startsWith('event:')) event = line.slice(6).trim();
+                else if (line.startsWith('data:')) dataText += line.slice(5).trim();
+              }
+              if (dataText) handleEvent(event, JSON.parse(dataText) as StreamPayload);
+              boundary = buffer.indexOf('\n\n');
+            }
+          }
+
+          if (controller.signal.aborted) return;
+          if (!finalReport) throw new Error('Research did not return a complete report.');
+        } else {
+          const body = (await response.json()) as StreamPayload;
+          if (controller.signal.aborted) return;
+          finalReport = parseReport(body);
+          setReport(finalReport);
+          evidenceCallback.current?.(body.evidence ?? []);
+          setStage('complete');
         }
-        setReport({
-          recommendation: body.recommendation,
-          uncertainties: body.uncertainties,
-          sample: body.sample === true,
-        });
-        evidenceCallback.current?.(body.evidence);
-        setStage('complete');
       } catch (err) {
         if (controller.signal.aborted && controller.signal.reason?.name !== 'TimeoutError') {
           return;
@@ -133,6 +219,9 @@ export function ResearchRunner({
     onCancel?.();
   }
 
+  const stageOrder = inputs?.mode === 'deep' ? DEEP_ORDER : QUICK_ORDER;
+  const activeIndex = Math.max(0, stageOrder.indexOf(activeStage));
+
   return (
     <section aria-label="Research status" aria-busy={stage === 'requesting'} className="space-y-5">
       <div className="flex items-center justify-between gap-3 border-b border-[#65f292]/15 pb-3">
@@ -143,6 +232,7 @@ export function ResearchRunner({
           role="status"
           data-testid="research-stage"
           data-stage={stage}
+          data-active-stage={stage === 'requesting' ? activeStage : undefined}
           className={`inline-flex items-center gap-2 rounded-[4px] border px-2.5 py-1 font-mono-ui text-[10.5px] uppercase tracking-[0.1em] ${
             stage === 'complete'
               ? 'border-[#65f292]/50 bg-[#65f292]/10 text-[#98feb8]'
@@ -172,11 +262,31 @@ export function ResearchRunner({
 
       {stage === 'requesting' && (
         <div className="space-y-4">
-          <div className="space-y-2 font-mono-ui text-[11px] uppercase tracking-[0.1em] text-[#98feb8]/80">
-            <p>$ searching sources…</p>
-            <p className="text-[#547165]">$ sorting claims by competitor…</p>
-            <p className="text-[#547165]">$ checking citations…</p>
-          </div>
+          <ol
+            aria-label="Research pipeline stages"
+            className="space-y-2 font-mono-ui text-[11px] uppercase tracking-[0.1em]"
+          >
+            {stageOrder.map((item, index) => {
+              const done = index < activeIndex;
+              const active = index === activeIndex;
+              return (
+                <li
+                  key={item}
+                  data-stage-item={item}
+                  data-state={done ? 'done' : active ? 'active' : 'pending'}
+                  className={
+                    active
+                      ? 'text-[#98feb8]'
+                      : done
+                        ? 'text-[#547165]'
+                        : 'text-[#547165]/60'
+                  }
+                >
+                  {done ? '✓' : active ? '›' : '·'} {STAGE_LABELS[item]}…
+                </li>
+              );
+            })}
+          </ol>
           <div className="h-[2px] w-full overflow-hidden bg-[#65f292]/10">
             <div className="h-full w-1/2 animate-pulse bg-[#65f292]" />
           </div>

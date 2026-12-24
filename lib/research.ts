@@ -25,6 +25,23 @@ export interface ResearchResult {
   claims?: ReviewedClaim[];
 }
 
+export type ResearchEvent =
+  | { type: 'stage'; stage: string }
+  | { type: 'evidence'; evidence: EvidenceItem[] };
+
+export interface ResearchRunOptions {
+  onEvent?: (event: ResearchEvent) => void;
+  signal?: AbortSignal;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    const aborted = new Error('Request aborted');
+    aborted.name = 'AbortError';
+    throw aborted;
+  }
+}
+
 const MAX_EVIDENCE = 15;
 const MAX_EXCERPT_CHARS = 700;
 const MAX_CLAIMS = 12;
@@ -142,30 +159,43 @@ interface CandidateClaim {
 export async function quickResearch(
   brief: ResearchBrief,
   cite?: CiteRegistry,
+  options?: ResearchRunOptions,
 ): Promise<ResearchResult> {
-  return runResearch({ ...brief, mode: 'quick' }, cite);
+  return runResearch({ ...brief, mode: 'quick' }, cite, options);
 }
 
 export async function runResearch(
   brief: ResearchBrief,
   cite?: CiteRegistry,
+  options: ResearchRunOptions = {},
 ): Promise<ResearchResult> {
   const stages: string[] = [];
   const uncertainties: string[] = [];
   const evidence: EvidenceItem[] = [];
   const seen = new Set<string>();
+  const signal = options.signal;
+  const emit = (stage: string) => {
+    stages.push(stage);
+    options.onEvent?.({ type: 'stage', stage });
+  };
+
+  throwIfAborted(signal);
 
   if (brief.mode === 'deep') {
-    stages.push('planning');
+    emit('planning');
     const queries = deepQueries(brief);
-    stages.push('searching');
-    const batches = await Promise.all(queries.map((query) => search([query])));
+    throwIfAborted(signal);
+    emit('searching');
+    const batches = await Promise.all(queries.map((query) => search([query], signal)));
     for (const batch of batches) collectEvidence(batch, evidence, seen);
   } else {
-    stages.push('searching');
-    const results = await search(quickQueries(brief));
+    emit('searching');
+    const results = await search(quickQueries(brief), signal);
     collectEvidence(results, evidence, seen);
   }
+
+  throwIfAborted(signal);
+  options.onEvent?.({ type: 'evidence', evidence: [...evidence] });
 
   const registry = cite ?? registerEvidence(evidence);
 
@@ -176,7 +206,7 @@ export async function runResearch(
     return { stages, evidence, recommendation: '', uncertainties, complete: false };
   }
 
-  stages.push('synthesizing');
+  emit('synthesizing');
 
   const synthesisMessages: ChatMessage[] = [
     { role: 'system', content: SYNTHESIS_SYSTEM },
@@ -185,7 +215,7 @@ export async function runResearch(
       content: `${briefLine(brief)}\n\nSources:\n${sourcesBlock(evidence)}\n\nReturn the JSON now.`,
     },
   ];
-  const synthesisRaw = await chat(synthesisMessages, { maxTokens: 1400 });
+  const synthesisRaw = await chat(synthesisMessages, { maxTokens: 1400, signal });
   const parsed = parseJsonObject(synthesisRaw);
 
   if (!parsed || !Array.isArray(parsed.claims)) {
@@ -233,7 +263,7 @@ export async function runResearch(
   }
 
   // Semantic review: a second model pass checks each claim against its cited excerpts.
-  stages.push('reviewing');
+  emit('reviewing');
 
   const reviewPayload = {
     claims: candidates.map((claim) => ({
@@ -256,7 +286,7 @@ export async function runResearch(
           content: `Review these claims:\n${JSON.stringify(reviewPayload)}\n\nReturn the JSON now.`,
         },
       ],
-      { maxTokens: 1200 },
+      { maxTokens: 1200, signal },
     );
     const parsedReview = parseJsonObject(reviewRaw);
     if (parsedReview && Array.isArray(parsedReview.reviews)) {
@@ -273,6 +303,7 @@ export async function runResearch(
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'ModelUnavailableError') throw err;
+    if (err instanceof Error && err.name === 'AbortError') throw err;
     uncertainties.push('Claim review could not be completed; no report was produced.');
     return { stages, evidence, recommendation: '', uncertainties, complete: false };
   }
@@ -304,7 +335,7 @@ export async function runResearch(
     .map((claim) => `${claim.text.replace(/[.\s]+$/, '')} [${claim.citationIds.join(', ')}].`)
     .join(' ');
 
-  stages.push('complete');
+  emit('complete');
 
   return {
     stages,
