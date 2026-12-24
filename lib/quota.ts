@@ -45,9 +45,23 @@ function inviteTag(code: string, digests: string[]): string | null {
 }
 
 function storeConfig(): { url: string; token: string } | null {
-  const url = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').trim();
-  const token = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '').trim();
-  return url && token ? { url: url.replace(/\/+$/, ''), token } : null;
+  const explicitUrl = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').trim();
+  const explicitToken = (
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.KV_REST_API_TOKEN ||
+    ''
+  ).trim();
+  if (explicitUrl && explicitToken) {
+    return { url: explicitUrl.replace(/\/+$/, ''), token: explicitToken };
+  }
+  // Vercel Marketplace integrations may prefix names (e.g. ENTERPRISE_KV_REST_API_URL).
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!value || !/(?:^|_)KV_REST_API_URL$/.test(key)) continue;
+    const tokenKey = key.replace(/KV_REST_API_URL$/, 'KV_REST_API_TOKEN');
+    const token = process.env[tokenKey]?.trim();
+    if (token) return { url: value.trim().replace(/\/+$/, ''), token };
+  }
+  return null;
 }
 
 function positiveInteger(raw: string | undefined, fallback?: number): number | null {

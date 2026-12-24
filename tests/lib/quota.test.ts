@@ -5,6 +5,8 @@ const ENV_KEYS = [
   'UPSTASH_REDIS_REST_TOKEN',
   'KV_REST_API_URL',
   'KV_REST_API_TOKEN',
+  'ENTERPRISE_KV_REST_API_URL',
+  'ENTERPRISE_KV_REST_API_TOKEN',
   'RESEARCH_INVITE_CODES',
   'RESEARCH_INVITE_HASHES',
   'RESEARCH_DAILY_LIMIT',
@@ -63,6 +65,19 @@ test.each([undefined, '', 'unknown-invite'])('denies unknown invite %j', async (
 
 test.each([-1, NaN, Infinity])('rejects invalid cost %j', async (cost) => {
   expect((await allow('invite-alpha', cost)).allowed).toBe(false);
+});
+
+test('reads a prefixed KV REST URL/token pair from a marketplace integration', async () => {
+  configure();
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  process.env.ENTERPRISE_KV_REST_API_URL = 'https://prefixed.example.test';
+  process.env.ENTERPRISE_KV_REST_API_TOKEN = 'prefixed-token';
+  const fetchMock = mockPipeline([1, 1, 1, 1]);
+  const decision = await allow('invite-alpha', 1);
+  expect(decision.allowed).toBe(true);
+  expect(fetchMock.mock.calls[0][0]).toBe('https://prefixed.example.test/pipeline');
+  expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer prefixed-token');
 });
 
 test('allows a valid invite and atomically increments invite and global counters', async () => {
